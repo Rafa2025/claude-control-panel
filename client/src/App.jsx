@@ -151,16 +151,14 @@ export default function App() {
           </button>
         </nav>
       </header>
+      {/* All views stay mounted and are just hidden — so tab switches keep
+          their state (advisor draft, searches, scan results, agent tree).
+          Inactive views get active={false} so their polling pauses. */}
       <main className="app-main">
-        {view === 'skills' ? (
-          <SkillsManager />
-        ) : view === 'market' ? (
-          <Marketplace />
-        ) : view === 'advisor' ? (
-          <AdvisorView />
-        ) : (
-          <AgentViewer />
-        )}
+        <div hidden={view !== 'skills'}><SkillsManager active={view === 'skills'} /></div>
+        <div hidden={view !== 'market'}><Marketplace active={view === 'market'} /></div>
+        <div hidden={view !== 'advisor'}><AdvisorView active={view === 'advisor'} /></div>
+        <div hidden={view !== 'agents'}><AgentViewer active={view === 'agents'} /></div>
       </main>
     </div>
   );

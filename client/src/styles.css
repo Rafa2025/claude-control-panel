@@ -66,6 +66,9 @@ body, .glass, .btn, .node, .badge, .nav-btn, .search-box, .model-select {
 
 * { box-sizing: border-box; }
 
+/* hidden views stay mounted (state preserved) but take no space */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   color: var(--text);

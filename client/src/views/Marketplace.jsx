@@ -56,29 +56,35 @@ function InstallConfirm({ skill, isUpdate, onClose, onInstalled }) {
   );
 }
 
-function AiScout() {
+function AiScout({ active = true }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [topic, setTopic] = useState('');
   const [model, setModel] = useState('haiku');
   const timer = React.useRef(null);
 
+  const activeRef = React.useRef(active);
+  activeRef.current = active;
+
   const load = async () => {
     try {
       const d = await api.suggestions();
       setData(d);
       setError(null);
-      // poll while a scan is in flight
-      if (d.status === 'running') timer.current = setTimeout(load, 4000);
+      // keep polling while a scan is in flight, but only while this tab is shown
+      clearTimeout(timer.current);
+      if (d.status === 'running' && activeRef.current) timer.current = setTimeout(load, 4000);
     } catch (e) {
       setError(e.message);
     }
   };
 
+  // refresh on mount and whenever the tab becomes visible again (a scan may
+  // have finished while it was hidden)
   useEffect(() => {
-    load();
+    if (active) load();
     return () => clearTimeout(timer.current);
-  }, []);
+  }, [active]);
 
   const scan = async () => {
     try {
@@ -171,7 +177,7 @@ function AiScout() {
   );
 }
 
-export default function Marketplace() {
+export default function Marketplace({ active = true }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
@@ -230,7 +236,7 @@ export default function Marketplace() {
         </div>
         {flash && <span className="flash-msg">{flash}</span>}
       </div>
-      <AiScout />
+      <AiScout active={active} />
       {visible.length === 0 && (
         <div className="panel glass muted">No marketplace skills match “{query}”.</div>
       )}

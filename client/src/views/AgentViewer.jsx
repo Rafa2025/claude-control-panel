@@ -82,7 +82,7 @@ function LogPanel({ agent, onClose }) {
   );
 }
 
-export default function AgentViewer() {
+export default function AgentViewer({ active = true }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -91,6 +91,8 @@ export default function AgentViewer() {
   const timer = useRef(null);
 
   useEffect(() => {
+    // pause polling while this tab is hidden; state is kept so returning is instant
+    if (!active) return undefined;
     let alive = true;
     const poll = async () => {
       try {
@@ -105,7 +107,7 @@ export default function AgentViewer() {
     };
     poll();
     return () => { alive = false; clearTimeout(timer.current); };
-  }, []);
+  }, [active]);
 
   const replaying = replayIndex !== null && snapshots[replayIndex];
   const shown = replaying ? snapshots[replayIndex].tree : data;
