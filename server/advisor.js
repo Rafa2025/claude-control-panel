@@ -20,15 +20,25 @@ function cleanEnv() {
 
 const ALLOWED_MODELS = ['haiku', 'sonnet', 'opus'];
 
-export function runClaude(prompt, model) {
+// A spawn failure where the process never produced output — e.g. the claude
+// binary is momentarily missing because Claude Code is auto-updating (its
+// Bun executable throws "ENOENT: Bun could not find a file"). These are
+// transient and safe to retry: no tokens were spent since nothing ran.
+function isTransientSpawnError(msg) {
+  return /ENOENT|could not find a file|spawn|not found/i.test(msg || '');
+}
+
+function claudeOnce(prompt, model) {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'claude',
       ['-p', prompt, '--model', model, '--output-format', 'json'],
       { timeout: CALL_TIMEOUT, maxBuffer: 8 * 1024 * 1024, env: cleanEnv() },
       (err, stdout) => {
         if (err && !stdout) {
-          return reject(new Error(err.killed ? 'Advisor call timed out' : err.message));
+          const e = new Error(err.killed ? 'Advisor call timed out' : err.message);
+          e.transient = !err.killed && isTransientSpawnError(err.message);
+          return reject(e);
         }
         try {
           const wrapper = JSON.parse(stdout);
@@ -44,7 +54,32 @@ export function runClaude(prompt, model) {
         }
       }
     );
+    // Close stdin so the CLI doesn't wait ~3s for piped input on every call.
+    child.stdin?.end();
   });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Retry once on a transient spawn failure (e.g. binary mid-update). Turn a
+// cryptic "ENOENT: Bun could not find a file" into an actionable message.
+export async function runClaude(prompt, model) {
+  try {
+    return await claudeOnce(prompt, model);
+  } catch (err) {
+    if (!err.transient) throw err;
+    await sleep(1500);
+    try {
+      return await claudeOnce(prompt, model);
+    } catch (err2) {
+      if (err2.transient) {
+        throw new Error(
+          'Claude CLI could not run — it may be mid-update or not on PATH. Wait a moment and try again.'
+        );
+      }
+      throw err2;
+    }
+  }
 }
 
 export function extractJsonObject(text) {

@@ -95,13 +95,19 @@ export async function startScan(rawTopic, rawModel) {
   );
 
   // headless Claude with web search; runs detached from the request cycle
-  execFile(
+  const child = execFile(
     'claude',
     ['-p', prompt, '--model', model, '--allowedTools', 'WebSearch', '--output-format', 'json'],
     { timeout: SCAN_TIMEOUT, maxBuffer: 8 * 1024 * 1024, env },
     async (err, stdout) => {
       try {
-        if (err && !stdout) throw new Error(err.killed ? 'Scan timed out' : err.message);
+        if (err && !stdout) {
+          // a spawn failure (e.g. claude binary mid-update) has no output
+          if (!err.killed && /ENOENT|could not find a file|spawn|not found/i.test(err.message)) {
+            throw new Error('Claude CLI could not run — it may be mid-update or not on PATH. Try again in a moment.');
+          }
+          throw new Error(err.killed ? 'Scan timed out' : err.message);
+        }
         let text = stdout;
         try {
           const wrapper = JSON.parse(stdout);
@@ -124,6 +130,8 @@ export async function startScan(rawTopic, rawModel) {
       }
     }
   );
+  // Close stdin so the CLI doesn't wait ~3s for piped input.
+  child.stdin?.end();
   return { started: true };
 }
 
