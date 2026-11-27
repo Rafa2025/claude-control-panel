@@ -1,5 +1,6 @@
 node_modules/
 client/node_modules/
+client/dist/
 
 # ruflo/claude-flow runtime state (not part of this project)
 .claude-flow/

@@ -1,18 +1,18 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { CLAUDE_DIR, DATA_DIR } from './paths.js';
 
 const HOME = os.homedir();
-export const SKILLS_DIR = path.join(HOME, '.claude', 'skills');
+export const SKILLS_DIR = path.join(CLAUDE_DIR, 'skills');
 // Disabling a skill moves its directory here, out of the path Claude Code scans,
 // so the toggle actually takes effect in real sessions (not just cosmetically).
-export const DISABLED_DIR = path.join(HOME, '.claude', 'skills-disabled');
+export const DISABLED_DIR = path.join(CLAUDE_DIR, 'skills-disabled');
 export const HOME_CLAUDE_MD = path.join(HOME, 'CLAUDE.md');
-const DATA_DIR = path.join(HOME, 'claude-control-panel', 'data');
 const STATE_FILE = path.join(DATA_DIR, 'skills-state.json');
 
 // Every filesystem path this module touches must live under one of these.
-const ALLOWED_ROOTS = [SKILLS_DIR, DISABLED_DIR, HOME_CLAUDE_MD, path.join(HOME, 'claude-control-panel')];
+const ALLOWED_ROOTS = [SKILLS_DIR, DISABLED_DIR, HOME_CLAUDE_MD, DATA_DIR];
 
 function assertInScope(p) {
   const resolved = path.resolve(p);
@@ -37,7 +37,7 @@ async function writeStateFile(state) {
 }
 
 // Minimal YAML frontmatter parse: only top-level "key: value" lines.
-function parseFrontmatter(content) {
+export function parseFrontmatter(content) {
   const m = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!m) return {};
   const out = {};

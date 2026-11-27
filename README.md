@@ -1,14 +1,20 @@
 # Claude Control Panel
 
-A local web dashboard for managing [Claude Code](https://claude.com/claude-code) skills and
-observing [claude-flow / ruflo](https://github.com/ruvnet/claude-flow) agents. It replaces
-juggling raw CLI output and chat text with a visual control panel that runs entirely on
-localhost for a single user.
+A local web dashboard for seeing and managing your whole [Claude Code](https://claude.com/claude-code)
+setup — skills, plugins, mods, themes, hooks, MCP servers, subagents and commands — instead of
+digging through `~/.claude` by hand. Runs on localhost for a single user, natively or in a container.
 
-> Built as a learning project. No auth, no cloud, no deployment config — it talks to your
-> local `~/.claude/skills/` directory and the `ruflo` CLI, nothing else.
+> Built as a learning project. No auth, no cloud — it reads your user-level `~/.claude`
+> config and shells out to the `claude` CLI, nothing else.
 
 ## Features
+
+### Setup
+- One read-only view of the user-level setup: enabled skills, plugins, mods (desktop-app UI plugins), themes, hooks, MCP servers, subagents, slash commands, marketplaces and key settings.
+- **Session pipeline diagram**: what loads into every session (CLAUDE.md, skills, plugins, mods, MCP, subagents, commands) feeding the lifecycle events in firing order, with each event's hooks attached.
+- **Edit hooks from the diagram**: press **+** on an event to add a hook, or click a `settings.json` hook to remove it. Every change shows the exact `settings.json` diff first, saves a backup to `data/backups/`, and is refused if the file changed since the preview. Plugin-provided hooks are read-only.
+- **Enable/disable plugins and mods** with the toggle on each card — runs `claude plugin enable|disable --scope user`; takes effect in new sessions.
+- Secret-bearing values (env, MCP env/headers) are shown as key names only.
 
 ### Skills manager
 - Lists every skill in `~/.claude/skills/` (following symlinks) plus references found in `~/CLAUDE.md`, showing name, description, source, and enabled state.
@@ -28,39 +34,55 @@ localhost for a single user.
 - Describe what you want to do; a `claude` call (guided by prompt-engineering methodology) recommends relevant local skills and drafts a ready-to-paste Claude Code prompt.
 - Asks clarifying questions when the request is vague, keeps a prompt history you can reload/re-run, and can export the prompt to a file with the shell command to run it.
 
-### Agent workflow viewer
-- Renders live `ruflo` agents plus local Claude/ruflo OS processes as an animated parent→child tree, auto-refreshing on a poll.
-- Click a Claude Code session node to watch its **live activity** — thinking, tool calls, commands run, and results — parsed from that session's transcript and updated every few seconds (pausable). Other OS processes show live process detail.
-- A timeline scrub bar replays the tree from recent history snapshots.
+### Sessions
+- Lists Claude Code sessions active in the last 24 hours, read from the transcripts in `~/.claude/projects/`.
+- Click one to watch its **live activity** — thinking, tool calls, commands run, and results — updated every few seconds (pausable).
 
 ### Everywhere
 - Model picker (Haiku / Sonnet / Opus) for every AI-backed action.
-- Session token counter and a health strip (ruflo / credentials / client-port status) in the nav.
+- Session token counter and a health strip (`claude` CLI present / logged in) in the nav.
 - Claude Desktop-inspired theme with a light/dark toggle (remembers your choice, follows the OS preference on first visit): warm ivory or charcoal, terracotta accent, serif headings.
 
 ## Tech stack
 
-- **Backend** — Node/Express (`server/`). Reads/writes the scoped filesystem and shells out to the read-only `ruflo` CLI. API on port **4310**.
+- **Backend** — Node/Express (`server/`). Reads `~/.claude`, writes only to the scoped skill dirs and its data dir. API (and built client) on port **4310**.
 - **Frontend** — React + Vite + Framer Motion (`client/`). Dev server on port **5173**, proxying `/api` to the backend.
 - AI features shell out to your authenticated `claude` CLI in headless mode — no API key needed.
 
-## Setup
+## Running it
 
-Requires Node.js, the `claude` CLI (logged in), and optionally `ruflo` for the agent view.
+### Container (any OS with Docker)
 
 ```bash
-# install root + client dependencies
-npm install
-npm install --prefix client
-
-# run backend + frontend together
-npm run dev
+HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up --build
 ```
 
-Then open **http://localhost:5173**.
+Then open **http://localhost:4310**. Compose mounts `~/.claude` and `~/.claude.json` at the
+same absolute paths they have on the host (and sets `HOME` to match), so paths inside your
+config resolve identically. Runtime state goes to `./data`.
 
-If the agent view or AI features 401, run `claude login` in a terminal — headless calls use
-your existing CLI credentials.
+- **AI features in the container:** on macOS your Claude credentials live in the Keychain,
+  which the container can't read. Run `claude setup-token` on the host, `export
+  CLAUDE_CODE_OAUTH_TOKEN=<token>`, then start compose.
+- `~/.claude.json` must exist before you start (otherwise Docker creates a directory there).
+  Running Claude Code once creates it.
+- Skills that are symlinks to folders outside `~/.claude` only resolve if you add that folder
+  as an extra volume (e.g. in a `compose.override.yaml`).
+- On Windows, run compose from WSL2 so `HOME` and the paths behave like Linux.
+
+### Native
+
+Requires Node.js 18+ and the `claude` CLI (logged in).
+
+```bash
+npm install
+npm install --prefix client
+npm run dev            # API on :4310 + Vite on http://localhost:5173
+# or: npm run build && npm start   → everything on http://localhost:4310
+```
+
+If AI features 401, run `claude login` in a terminal — headless calls use your existing CLI
+credentials. `DATA_DIR`, `HOST` and `PORT` env vars override the defaults.
 
 ### Desktop launcher (Linux / GNOME)
 
@@ -76,9 +98,9 @@ with `scripts/install-launcher.sh --uninstall`. The app icon lives at `client/pu
 
 ## Safety & scope
 
-- Filesystem writes are locked to `~/.claude/skills/`, `~/.claude/skills-disabled/`, and the project directory. The agent viewer additionally *reads* (never writes) Claude Code session transcripts under `~/.claude/projects/` to show live activity — so it will display the content of your local Claude conversations. Since it's a single-user localhost tool, that stays on your machine.
+- Filesystem writes are locked to `~/.claude/skills/`, `~/.claude/skills-disabled/`, and the data dir. The Sessions view additionally *reads* (never writes) Claude Code session transcripts under `~/.claude/projects/` — so it will display the content of your local Claude conversations. Since it's a single-user localhost tool, that stays on your machine.
 - No skill file is ever changed without an explicit in-UI confirmation (diff, install-confirm, or type-to-confirm).
-- `ruflo` is only ever invoked with read-only commands (list / status / logs / health) — nothing that spawns, kills, or mutates agents. Those calls run from a neutral working directory so they don't auto-start the token-consuming ruflo daemon.
+- The API rejects requests whose `Host` isn't localhost and writes whose `Origin` isn't a localhost page, so other websites can't reach it (including via DNS rebinding).
 
 ## Project layout
 
@@ -90,13 +112,16 @@ server/
   skillgen.js     AI skill generation
   advisor.js      AI Advisor (headless claude)
   suggester.js    AI Scout (headless claude + web search)
-  agents.js       ruflo + process scan → agent tree, history snapshots
-  health.js       ruflo / credentials / port health
+  inventory.js    read-only snapshot of the user-level Claude Code setup
+  sessions.js     session list, live activity feed, skill usage (from transcripts)
+  health.js       claude CLI / login health
+  config.js       plugin toggles (via claude CLI), hook add/remove with diff + backup
+  paths.js        ~/.claude and DATA_DIR locations
   history.js      advisor prompt history
   usage.js        session token accounting
 client/
-  src/views/      SkillsManager, Marketplace, AdvisorView, AgentViewer
-  src/components/  AgentTree, ModelSelect
+  src/views/      SetupView, SkillsManager, Marketplace, AdvisorView, SessionsView
+  src/components/ PipelineDiagram, HookEditor, DiffView, ModelSelect
   src/styles.css  Claude Desktop-inspired theme
 ```
 
