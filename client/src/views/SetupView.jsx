@@ -3,6 +3,9 @@ import { AnimatePresence } from 'framer-motion';
 import { api } from '../api.js';
 import PipelineDiagram from '../components/PipelineDiagram.jsx';
 import HookEditor from '../components/HookEditor.jsx';
+import HealthPanel from '../components/HealthPanel.jsx';
+import ContextCost from '../components/ContextCost.jsx';
+import PluginDiscovery from '../components/PluginDiscovery.jsx';
 
 const KIND_LABEL = { plugin: 'Plugins', mod: 'Mods', theme: 'Themes' };
 
@@ -83,8 +86,13 @@ export default function SetupView({ active = true }) {
   const [busyPlugin, setBusyPlugin] = useState(null);
   const [flash, setFlash] = useState(null);
 
+  // Bumped on every reload so health checks and token costs refresh with the inventory.
+  const [version, setVersion] = useState(0);
+
   const load = () =>
-    api.inventory().then((d) => { setInv(d); setError(null); }).catch((e) => setError(e.message));
+    api.inventory()
+      .then((d) => { setInv(d); setError(null); setVersion((v) => v + 1); })
+      .catch((e) => setError(e.message));
 
   const onAddHook = useCallback((event) => setEditing({ mode: 'add', event }), []);
   const onSelectHook = useCallback((hook) => setEditing({ mode: 'remove', hook }), []);
@@ -143,12 +151,20 @@ export default function SetupView({ active = true }) {
 
       {flash && <p className="flash-msg" onClick={() => setFlash(null)}>{flash}</p>}
 
+      <Section title="Health">
+        <HealthPanel version={version} />
+      </Section>
+
       <Section title="Session pipeline" count={inv.hooks.length}>
         <p className="muted setup-empty">
           What loads into every session, then each lifecycle event with its hooks. Press + on an
           event to add a hook; click a settings.json hook to remove it.
         </p>
         <PipelineDiagram inventory={inv} onAddHook={onAddHook} onSelectHook={onSelectHook} />
+      </Section>
+
+      <Section title="Context cost">
+        <ContextCost version={version} />
       </Section>
 
       <AnimatePresence>
@@ -183,6 +199,15 @@ export default function SetupView({ active = true }) {
           <div className="skills-grid">{missing.map((p) => <PluginCard key={p.id} p={p} />)}</div>
         </Section>
       )}
+
+      <Section title="Discover plugins">
+        <PluginDiscovery
+          onInstalled={(p) => {
+            setFlash(`${p.name} installed — applies to new Claude Code sessions.`);
+            load();
+          }}
+        />
+      </Section>
 
       <Section title="MCP servers" count={inv.mcpServers.length}>
         <NamedList items={inv.mcpServers} empty="No user-level or plugin MCP servers." />

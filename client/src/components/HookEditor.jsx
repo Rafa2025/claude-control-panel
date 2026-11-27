@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { api } from '../api.js';
 import DiffView from './DiffView.jsx';
@@ -12,6 +12,20 @@ export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [templates, setTemplates] = useState([]);
+
+  useEffect(() => {
+    if (mode !== 'add') return;
+    api.hookTemplates()
+      .then((r) => setTemplates(r.templates.filter((t) => t.event === event)))
+      .catch(() => {});
+  }, [mode, event]);
+
+  const useTemplate = (t) => {
+    setMatcher(t.matcher || '');
+    setCommand(t.command);
+    setTimeoutSec(t.timeout ? String(t.timeout) : '');
+  };
 
   const op = mode === 'remove'
     ? { action: 'remove', event: hook.event, matcher: hook.matcher, command: hook.command }
@@ -85,6 +99,16 @@ export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
               </div>
             ) : (
               <div className="hook-form">
+                {templates.length > 0 && (
+                  <div className="hook-templates">
+                    <span className="muted">Start from a template (you can edit it before saving):</span>
+                    {templates.map((t) => (
+                      <button key={t.id} className="btn btn-mini" onClick={() => useTemplate(t)} title={t.command}>
+                        {t.title} <span className="muted">· needs {t.requires}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <label>
                   <span className="muted">Matcher (tool name or regex; empty = all)</span>
                   <input className="search-input" value={matcher} onChange={(e) => setMatcher(e.target.value)} placeholder="Bash" />

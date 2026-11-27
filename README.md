@@ -15,6 +15,10 @@ digging through `~/.claude` by hand. Runs on localhost for a single user, native
 - **Edit hooks from the diagram**: press **+** on an event to add a hook, or click a `settings.json` hook to remove it. Every change shows the exact `settings.json` diff first, saves a backup to `data/backups/`, and is refused if the file changed since the preview. Plugin-provided hooks are read-only.
 - **Enable/disable plugins and mods** with the toggle on each card — runs `claude plugin enable|disable --scope user`; takes effect in new sessions.
 - Secret-bearing values (env, MCP env/headers) are shown as key names only.
+- **Health checks**: invalid `settings.json`, hook scripts that are missing or not executable, broken skill symlinks, skill folders without `SKILL.md`, plugins enabled but not installed, MCP servers waiting for auth — each with a fix.
+- **Context cost**: the tokens loaded into every session before your first prompt, per item. Plugins use `claude plugin details`; skills, subagents, commands and CLAUDE.md are estimated (4 chars ≈ 1 token).
+- **Hook templates**: the add-hook dialog offers ready-made hooks for that event (desktop notifications, git status at session start, Prettier after edits, prompt log, transcript backup before compaction) that you can edit before saving.
+- **Discover plugins**: search every plugin in your registered marketplaces (most-installed first) and install with `claude plugin install --scope user` after a confirm step. **Pick for me** asks a model (your choice) to choose plugins that fit your setup and recent projects; it only returns plugins that really exist in the catalog.
 
 ### Skills manager
 - Lists every skill in `~/.claude/skills/` (following symlinks) plus references found in `~/CLAUDE.md`, showing name, description, source, and enabled state.
@@ -116,12 +120,16 @@ server/
   sessions.js     session list, live activity feed, skill usage (from transcripts)
   health.js       claude CLI / login health
   config.js       plugin toggles (via claude CLI), hook add/remove with diff + backup
+  checks.js       setup health checks
+  cost.js         always-on context token cost
+  recommend.js    hook templates, plugin search / AI pick / install
   paths.js        ~/.claude and DATA_DIR locations
   history.js      advisor prompt history
   usage.js        session token accounting
 client/
   src/views/      SetupView, SkillsManager, Marketplace, AdvisorView, SessionsView
-  src/components/ PipelineDiagram, HookEditor, DiffView, ModelSelect
+  src/components/ PipelineDiagram, HookEditor, HealthPanel, ContextCost,
+                  PluginDiscovery, DiffView, ModelSelect
   src/styles.css  Claude Desktop-inspired theme
 ```
 

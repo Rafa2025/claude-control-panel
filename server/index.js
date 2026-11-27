@@ -15,6 +15,9 @@ import { listSessions, getSessionActivity, getSkillUsage } from './sessions.js';
 import { getInventory } from './inventory.js';
 import { setPluginEnabled, previewHookChange, applyHookChange } from './config.js';
 import { PROJECT_ROOT } from './paths.js';
+import { runChecks } from './checks.js';
+import { getContextCost } from './cost.js';
+import { HOOK_TEMPLATES, searchPlugins, aiPick, installPlugin } from './recommend.js';
 import { getMarketplace, installSkill } from './marketplace.js';
 import { startScan, getSuggestions, dismissSuggestion } from './suggester.js';
 import { analyze, finalize, exportPrompt } from './advisor.js';
@@ -152,6 +155,33 @@ app.post('/api/suggestions/dismiss', wrap(async (req, res) => {
 
 app.get('/api/inventory', wrap(async (_req, res) => {
   res.json(await getInventory());
+}));
+
+app.get('/api/checks', wrap(async (_req, res) => {
+  res.json({ checks: await runChecks(await getInventory()) });
+}));
+
+app.get('/api/cost', wrap(async (_req, res) => {
+  res.json(await getContextCost(await getInventory()));
+}));
+
+app.get('/api/hook-templates', (_req, res) => {
+  res.json({ templates: HOOK_TEMPLATES });
+});
+
+app.get('/api/plugins/available', wrap(async (req, res) => {
+  const inv = await getInventory();
+  res.json(await searchPlugins(req.query.q, inv.plugins.map((p) => p.id)));
+}));
+
+app.post('/api/plugins/ai-pick', wrap(async (req, res) => {
+  const inv = await getInventory();
+  const projects = [...new Set((await listSessions()).map((s) => s.project).filter(Boolean))];
+  res.json({ picks: await aiPick(inv, projects, req.body?.model) });
+}));
+
+app.post('/api/plugins/:id/install', wrap(async (req, res) => {
+  res.json(await installPlugin(req.params.id));
 }));
 
 app.put('/api/plugins/:id/state', wrap(async (req, res) => {

@@ -45,6 +45,17 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ enabled }),
     }),
+  checks: () => request('/api/checks'),
+  contextCost: () => request('/api/cost'),
+  hookTemplates: () => request('/api/hook-templates'),
+  availablePlugins: (q) => request(`/api/plugins/available?q=${encodeURIComponent(q || '')}`),
+  aiPickPlugins: (model) =>
+    request('/api/plugins/ai-pick', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model }),
+    }),
+  installPlugin: (id) => request(`/api/plugins/${encodeURIComponent(id)}/install`, { method: 'POST' }),
   previewHook: (op) =>
     request('/api/hooks/preview', {
       method: 'POST',
