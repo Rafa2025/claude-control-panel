@@ -69,25 +69,15 @@ await shot('ccp-2-editor');
 await evalJs(`document.querySelector('.editor-actions .btn')?.click()`); // cancel
 await sleep(400);
 
-// switch to agent view
-await evalJs(`[...document.querySelectorAll('.nav-btn')].find(b => b.textContent.includes('AGENT'))?.click()`);
+// switch to sessions view
+await evalJs(`[...document.querySelectorAll('.nav-btn')].find(b => b.textContent.includes('Sessions'))?.click()`);
 await sleep(3500);
-await shot('ccp-3-agents');
+await shot('ccp-3-sessions');
 
-// animation check: does the pulsing ring / edge animation change over time?
-const a1 = await evalJs(
-  `(() => { const r = document.querySelector('.status-ring'); return r ? getComputedStyle(r).boxShadow : 'none'; })()`
-);
-await sleep(400);
-const a2 = await evalJs(
-  `(() => { const r = document.querySelector('.status-ring'); return r ? getComputedStyle(r).boxShadow : 'none'; })()`
-);
-console.log('ring animating:', a1 !== a2, '|', a1, '→', a2);
-console.log('edge pulses:', await evalJs(`document.querySelectorAll('.edge-pulse').length`));
-console.log('nodes:', await evalJs(`document.querySelectorAll('.node').length`));
+console.log('sessions:', await evalJs(`document.querySelectorAll('.session-row').length`));
 
-// click a node → log side panel
-await evalJs(`[...document.querySelectorAll('.node')].find(n => !n.classList.contains('node-core'))?.click()`);
+// click a session → activity side panel
+await evalJs(`document.querySelector('.session-row')?.click()`);
 await sleep(2500);
 await shot('ccp-4-logpanel');
 console.log('log panel open:', await evalJs(`!!document.querySelector('.log-panel')`));

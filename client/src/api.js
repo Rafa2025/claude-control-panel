@@ -36,9 +36,38 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ topic, model }),
     }),
-  agents: () => request('/api/agents'),
-  agentLogs: (id) => request(`/api/agents/${encodeURIComponent(id)}/logs`),
-  agentHistory: (since) => request(`/api/agents/history?since=${encodeURIComponent(since || 0)}`),
+  sessions: () => request('/api/sessions'),
+  sessionActivity: (id) => request(`/api/sessions/${encodeURIComponent(id)}/activity`),
+  inventory: () => request('/api/inventory'),
+  setPluginEnabled: (id, enabled) =>
+    request(`/api/plugins/${encodeURIComponent(id)}/state`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    }),
+  checks: () => request('/api/checks'),
+  contextCost: () => request('/api/cost'),
+  hookTemplates: () => request('/api/hook-templates'),
+  availablePlugins: (q) => request(`/api/plugins/available?q=${encodeURIComponent(q || '')}`),
+  aiPickPlugins: (model) =>
+    request('/api/plugins/ai-pick', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model }),
+    }),
+  installPlugin: (id) => request(`/api/plugins/${encodeURIComponent(id)}/install`, { method: 'POST' }),
+  previewHook: (op) =>
+    request('/api/hooks/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op }),
+    }),
+  applyHook: (op, before) =>
+    request('/api/hooks/apply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op, before }),
+    }),
   skillUsage: () => request('/api/skills/usage'),
   generateSkill: (description, model) =>
     request('/api/skills/generate', {

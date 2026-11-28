@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import { DATA_DIR } from './paths.js';
 import { listSkills } from './skills.js';
 import { recordUsage } from './usage.js';
 
 const CALL_TIMEOUT = 3 * 60 * 1000;
-const LAST_PROMPT_FILE = path.join(os.homedir(), 'claude-control-panel', 'data', 'last-prompt.md');
+const LAST_PROMPT_FILE = path.join(DATA_DIR, 'last-prompt.md');
 
 // Same env-scrub pattern as suggester.js: session-scoped Claude Code vars
 // redirect child CLIs to a session proxy and cause 401s.

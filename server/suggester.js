@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import { DATA_DIR } from './paths.js';
 import { listSkills } from './skills.js';
 import { getMarketplace } from './marketplace.js';
 import { recordUsage } from './usage.js';
 
-const DATA_FILE = path.join(os.homedir(), 'claude-control-panel', 'data', 'suggestions.json');
+const DATA_FILE = path.join(DATA_DIR, 'suggestions.json');
 const SCAN_TIMEOUT = 5 * 60 * 1000;
 
 // in-memory scan state; results persist to DATA_FILE

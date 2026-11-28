@@ -26,13 +26,13 @@ cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Claude Control Panel
-Comment=Manage Claude Code skills and view agents
+Comment=Manage and visualize your Claude Code setup
 Exec=$PROJECT_DIR/scripts/launch.sh
 Icon=$ICON_FILE
 Terminal=false
 Categories=Development;
 StartupNotify=true
-Keywords=claude;skills;agents;dashboard;
+Keywords=claude;skills;plugins;hooks;dashboard;
 EOF
 
 chmod +x "$DESKTOP_FILE"

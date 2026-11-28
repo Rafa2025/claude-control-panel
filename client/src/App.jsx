@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import SkillsManager from './views/SkillsManager.jsx';
-import AgentViewer from './views/AgentViewer.jsx';
+import SessionsView from './views/SessionsView.jsx';
+import SetupView from './views/SetupView.jsx';
 import Marketplace from './views/Marketplace.jsx';
 import AdvisorView from './views/AdvisorView.jsx';
 import { api } from './api.js';
@@ -28,13 +29,12 @@ function TokenCounter() {
 }
 
 const HEALTH_LABELS = {
-  ruflo: { ok: 'ruflo CLI responding', error: 'ruflo CLI not responding' },
+  cli: { ok: 'claude CLI available', error: 'claude CLI not found on PATH' },
   credentials: {
-    ok: 'Claude CLI credentials valid',
-    expired: 'Claude CLI credentials EXPIRED — run `claude login`',
-    unknown: 'Claude CLI credentials state unknown',
+    ok: 'Claude CLI logged in',
+    expired: 'Claude CLI not logged in — run `claude login` (or set CLAUDE_CODE_OAUTH_TOKEN in the container)',
+    unknown: 'Claude CLI login state unknown',
   },
-  ports: { ok: 'API + client ports serving', error: 'client port 5173 not responding' },
 };
 
 function healthClass(v) {
@@ -45,9 +45,8 @@ function healthClass(v) {
 
 // Short chip label per check + the status word shown when it isn't "ok".
 const HEALTH_META = {
-  ruflo: { label: 'ruflo' },
+  cli: { label: 'cli' },
   credentials: { label: 'auth' },
-  ports: { label: 'server' },
 };
 
 function statusWord(v) {
@@ -70,7 +69,7 @@ function HealthStrip() {
   if (!health) return null;
   return (
     <span className="health-strip" title="System status — hover a chip for details">
-      {['ruflo', 'credentials', 'ports'].map((k) => (
+      {['cli', 'credentials'].map((k) => (
         <span
           key={k}
           className={`health-chip ${healthClass(health[k])}`}
@@ -112,7 +111,7 @@ function ThemeToggle() {
 }
 
 export default function App() {
-  const [view, setView] = useState('skills');
+  const [view, setView] = useState('setup');
   return (
     <div className="app">
       <header className="app-header glass">
@@ -125,6 +124,12 @@ export default function App() {
           <ThemeToggle />
         </div>
         <nav className="nav">
+          <button
+            className={`nav-btn ${view === 'setup' ? 'active' : ''}`}
+            onClick={() => setView('setup')}
+          >
+            Setup
+          </button>
           <button
             className={`nav-btn ${view === 'skills' ? 'active' : ''}`}
             onClick={() => setView('skills')}
@@ -144,21 +149,22 @@ export default function App() {
             AI Advisor
           </button>
           <button
-            className={`nav-btn ${view === 'agents' ? 'active' : ''}`}
-            onClick={() => setView('agents')}
+            className={`nav-btn ${view === 'sessions' ? 'active' : ''}`}
+            onClick={() => setView('sessions')}
           >
-            Agents
+            Sessions
           </button>
         </nav>
       </header>
       {/* All views stay mounted and are just hidden — so tab switches keep
-          their state (advisor draft, searches, scan results, agent tree).
+          their state (advisor draft, searches, scan results, selected session).
           Inactive views get active={false} so their polling pauses. */}
       <main className="app-main">
+        <div hidden={view !== 'setup'}><SetupView active={view === 'setup'} /></div>
         <div hidden={view !== 'skills'}><SkillsManager active={view === 'skills'} /></div>
         <div hidden={view !== 'market'}><Marketplace active={view === 'market'} /></div>
         <div hidden={view !== 'advisor'}><AdvisorView active={view === 'advisor'} /></div>
-        <div hidden={view !== 'agents'}><AgentViewer active={view === 'agents'} /></div>
+        <div hidden={view !== 'sessions'}><SessionsView active={view === 'sessions'} /></div>
       </main>
     </div>
   );

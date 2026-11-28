@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import { DATA_DIR } from './paths.js';
 import crypto from 'node:crypto';
 
-const FILE = path.join(os.homedir(), 'claude-control-panel', 'data', 'advisor-history.json');
+const FILE = path.join(DATA_DIR, 'advisor-history.json');
 
 async function readAll() {
   try {
