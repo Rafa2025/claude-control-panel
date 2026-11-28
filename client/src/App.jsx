@@ -3,6 +3,7 @@ import PipelineView from './views/PipelineView.jsx';
 import SetupView from './views/SetupView.jsx';
 import MarketplaceView from './views/MarketplaceView.jsx';
 import { api } from './api.js';
+import Icon from './components/Icon.jsx';
 
 function TokenCounter() {
   const [usage, setUsage] = useState(null);
@@ -16,12 +17,13 @@ function TokenCounter() {
   }, []);
   if (!usage || usage.callCount === 0) return null;
   const total = usage.inputTokens + usage.outputTokens;
+  const short = total >= 1000 ? `${(total / 1000).toFixed(total >= 10_000 ? 0 : 1)}k` : String(total);
   return (
     <span
-      className="token-counter mono"
-      title={`AI calls this server session: ${usage.callCount} (${usage.inputTokens} in / ${usage.outputTokens} out)`}
+      className="token-counter"
+      title={`Tokens used by this panel's AI features since the server started\n${usage.callCount} calls · ${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out`}
     >
-      ~{total.toLocaleString()} tokens used by AI features
+      ✦ {short} tokens
     </span>
   );
 }
@@ -31,19 +33,26 @@ const PAGES = [
   ['setup', 'Setup'],
   ['market', 'Marketplace'],
 ];
+const PAGE_ICON = { pipeline: 'pipeline', setup: 'setup', market: 'market' };
 
 export default function App() {
   const [view, setView] = useState('pipeline');
   return (
     <div className="app">
-      <aside className="sidebar glass">
-        <h1 className="app-title">
-          <span className="title-bracket">✳</span> Claude Control Panel
+      <aside className="sidebar">
+        <h1 className="app-title" title="Claude Control Panel">
+          <span className="title-bracket">✳</span> Control Panel
         </h1>
-        <nav className="nav">
+        <nav className="nav" aria-label="Pages">
           {PAGES.map(([id, label]) => (
-            <button key={id} className={`nav-btn ${view === id ? 'active' : ''}`} onClick={() => setView(id)}>
-              {label}
+            <button
+              key={id}
+              className={`nav-btn ${view === id ? 'active' : ''}`}
+              aria-current={view === id ? 'page' : undefined}
+              onClick={() => setView(id)}
+            >
+              <Icon name={PAGE_ICON[id]} size={17} />
+              <span>{label}</span>
             </button>
           ))}
         </nav>
