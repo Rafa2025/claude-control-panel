@@ -127,6 +127,12 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  analyzePipeline: (model) =>
+    request('/api/pipeline/analyze', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model }),
+    }),
   backups: () => request('/api/backups'),
   previewRestore: (name) =>
     request('/api/backups/preview', {

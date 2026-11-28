@@ -40,7 +40,7 @@ function StageNode({ data }) {
 }
 
 function hookLabel(command) {
-  const path = (command || '').split(/\s+/).map((t) => t.replace(/^["']|["']$/g, '')).find((t) => /^(\/|~\/|\$\{?HOME\}?\/)/.test(t));
+  const path = (command || '').split(/\s+/).map((t) => t.replace(/^["']|["']$/g, '')).find((t) => /^(\/[\w.]|~\/|\$\{?HOME\}?\/)/.test(t));
   if (path) return path.split('/').pop();
   return command && command.length > 34 ? `${command.slice(0, 34)}…` : command;
 }

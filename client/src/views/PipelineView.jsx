@@ -5,6 +5,7 @@ import PipelineDiagram from '../components/PipelineDiagram.jsx';
 import HookEditor from '../components/HookEditor.jsx';
 import InstructionEditor from '../components/InstructionEditor.jsx';
 import PipelineAssistant from '../components/PipelineAssistant.jsx';
+import PipelineAnalyst from '../components/PipelineAnalyst.jsx';
 
 // "+" on a stage: pick a hook on one of its events, or a CLAUDE.md rule.
 function StageAdd({ stage, onPick, onClose }) {
@@ -94,6 +95,11 @@ export default function PipelineView({ active = true }) {
         onRemoveHook={onAssistRemoveHook}
         onAddRule={onAssistRule}
         onRemoveRule={onAssistRemoveRule}
+        onChanged={load}
+      />
+      <PipelineAnalyst
+        stages={inv.stages}
+        handlers={{ onAddHook: onAssistHook, onRemoveHook: onAssistRemoveHook, onAddRule: onAssistRule, onRemoveRule: onAssistRemoveRule }}
         onChanged={load}
       />
       {flash && <p className="flash-msg" onClick={() => setFlash(null)}>{flash}</p>}

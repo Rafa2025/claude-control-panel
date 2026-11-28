@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { runClaude, extractJsonObject } from './claude.js';
 import { CLAUDE_DIR } from './paths.js';
+import { listSkills } from './skills.js';
 
 const pexecFile = promisify(execFile);
 
@@ -347,6 +348,56 @@ export function validateAdvisorActions(raw, { inv, plugins, skills, settingsHook
   return actions;
 }
 
+// What the advisor (and the analyst) may propose: candidates to add, and the
+// user's own things that may be removed or disabled.
+export async function advisorContext(inv, skillsCatalog, userText) {
+  const installedIds = new Set(inv.plugins.map((p) => p.id));
+  const installedNames = new Set(inv.plugins.map((p) => p.name));
+  const plugins = relevantPlugins((await loadAvailable()).filter((p) => !installedIds.has(p.id) && !installedNames.has(p.name)), userText, 80);
+  const skills = skillsCatalog.filter((s) => !s.installed);
+  const settingsHooks = inv.hooks.filter((h) => h.source === 'settings');
+  // The plugin behind the active theme ("custom:<plugin>:<theme>") is in use — never offer to disable it.
+  const themePlugin = /^custom:([^:]+):/.exec(inv.settings.theme || '')?.[1];
+  const disablable = inv.plugins.filter((p) => p.enabled && p.installed && !p.readOnly && p.name !== themePlugin);
+  // Every active skill, including those shipped inside plugins (inv.skills has only personal + claude.ai).
+  const activeSkills = (await listSkills()).filter((sk) => sk.enabled && sk.file).map((sk) => sk.name);
+  return { inv, plugins, skills, settingsHooks, disablable, activeSkills };
+}
+
+export function currentSetup({ inv, activeSkills }) {
+  return `<current_setup>\n${[
+    `settings: model=${inv.settings.model || 'default'}, theme=${inv.settings.theme || 'default'}${inv.settings.outputStyle ? `, outputStyle=${inv.settings.outputStyle}` : ''}`,
+    ...inv.hooks.map((h) => `hook ${h.event}${h.matcher ? `(${h.matcher})` : ''}: ${h.command} [${h.source}]`),
+    ...inv.plugins.filter((p) => p.enabled).map((p) => `${p.kind || 'plugin'} ${p.id}: ${(p.description || '').slice(0, 90)}`),
+    `skills (all active, incl. plugin skills): ${[...new Set(activeSkills)].join(', ')}`,
+    ...inv.mcpServers.map((m) => `mcp ${m.name}`),
+  ].join('\n')}\n</current_setup>`;
+}
+
+// Prompt pieces shared by the advisor and the analyst.
+export const ACTION_GUIDE = [
+  'Action types:',
+  `- "hook": add a command hook. event is one of ${HOOK_EVENTS.join(', ')}. matcher is a tool-name regex (only for PreToolUse/PostToolUse/PermissionRequest; null otherwise). command is a shell command that receives the event JSON on stdin; for PreToolUse, exit code 2 blocks the tool and stderr is shown to Claude. Short, portable (jq is fine), never destructive.`,
+  '- "remove-hook": remove one of the removable_hooks exactly as listed (event, matcher, command).',
+  '- "plugin": install a plugin/mod from plugin_candidates (id exactly).',
+  '- "disable-plugin": disable one of disablable_plugins (id exactly).',
+  '- "skill": install a skill from skill_candidates (id exactly).',
+  '- "rule": add a rule to a stage: {"stage": "<stage id>", "text": "<one imperative sentence, under 300 chars>"}. Name concrete skills/tools when relevant.',
+  '- "remove-rule": remove one of current_rules exactly as listed.',
+].join('\n');
+
+export function candidateBlocks({ inv, plugins, skills, settingsHooks, disablable }) {
+  return [
+    `<current_rules>\n${(inv.instructions || []).map((r) => JSON.stringify(r)).join('\n') || '(none)'}\n</current_rules>`,
+    `<rule_templates>\n${INSTRUCTION_TEMPLATES.map((t) => `${t.stage}: ${t.text}`).join('\n')}\n</rule_templates>`,
+    `<removable_hooks>\n${settingsHooks.map((h) => JSON.stringify({ event: h.event, matcher: h.matcher, command: h.command })).join('\n') || '(none)'}\n</removable_hooks>`,
+    `<disablable_plugins>\n${disablable.map((p) => p.id).join('\n') || '(none)'}\n</disablable_plugins>`,
+    `<hook_templates>\n${HOOK_TEMPLATES.map((t) => `${t.event}${t.matcher ? `(${t.matcher})` : ''}: ${t.title} — ${t.command}`).join('\n')}\n</hook_templates>`,
+    `<plugin_candidates>\n${plugins.map((p) => `${p.id}: ${p.description.slice(0, 140)}`).join('\n')}\n</plugin_candidates>`,
+    `<skill_candidates>\n${skills.map((sk) => `${sk.id}: ${sk.description.slice(0, 140)}`).join('\n')}\n</skill_candidates>`,
+  ].join('\n');
+}
+
 const MAX_TURNS = 16;
 
 // messages: [{ role: 'user' | 'assistant', text }] — the whole conversation so far.
@@ -361,14 +412,7 @@ export async function assistPipeline(inv, skillsCatalog, messages, model = 'haik
     .map((m) => ({ role: m.role, text: m.text.trim().slice(0, 2000) }));
   const userText = convo.filter((m) => m.role === 'user').map((m) => m.text).join(' ');
 
-  const installedIds = new Set(inv.plugins.map((p) => p.id));
-  const installedNames = new Set(inv.plugins.map((p) => p.name));
-  const plugins = relevantPlugins((await loadAvailable()).filter((p) => !installedIds.has(p.id) && !installedNames.has(p.name)), userText, 80);
-  const skills = skillsCatalog.filter((s) => !s.installed);
-  const settingsHooks = inv.hooks.filter((h) => h.source === 'settings');
-  // The plugin behind the active theme ("custom:<plugin>:<theme>") is in use — never offer to disable it.
-  const themePlugin = /^custom:([^:]+):/.exec(inv.settings.theme || '')?.[1];
-  const disablable = inv.plugins.filter((p) => p.enabled && p.installed && !p.readOnly && p.name !== themePlugin);
+  const ctx = await advisorContext(inv, skillsCatalog, userText);
 
   const prompt = [
     'You are a Claude Code setup advisor in a back-and-forth conversation with one developer. Together you are designing the best Claude Code session pipeline for how they work.',
@@ -377,34 +421,15 @@ export async function assistPipeline(inv, skillsCatalog, messages, model = 'haik
     'Each turn: reply conversationally and briefly (2-5 sentences). If their goal is unclear, ask at most 2 focused questions instead of guessing — return no actions until you know enough. When you do know enough, return the COMPLETE current plan (it replaces any earlier plan), and keep refining it as they push back.',
     'Prefer fewer, high-value changes. Point out redundancy or conflicts in their current setup and propose removals when they improve it. Never re-propose something already in current_setup.',
     'Never disable a plugin that provides something in active use (e.g. the theme named in settings, or a plugin they said they want to keep).',
-    'Action types:',
-    `- "hook": add a command hook. event is one of ${HOOK_EVENTS.join(', ')}. matcher is a tool-name regex (only for PreToolUse/PostToolUse/PermissionRequest; null otherwise). command is a shell command that receives the event JSON on stdin; for PreToolUse, exit code 2 blocks the tool and stderr is shown to Claude. Short, portable (jq is fine), never destructive.`,
-    '- "remove-hook": remove one of the removable_hooks exactly as listed (event, matcher, command).',
-    '- "plugin": install a plugin/mod from plugin_candidates (id exactly).',
-    '- "disable-plugin": disable one of disablable_plugins (id exactly).',
-    '- "skill": install a skill from skill_candidates (id exactly).',
-    '- "rule": add a rule to a stage: {"stage": "<stage id>", "text": "<one imperative sentence, under 300 chars>"}. Name concrete skills/tools when relevant.',
-    '- "remove-rule": remove one of current_rules exactly as listed.',
-    `<current_setup>\n${[
-      `settings: model=${inv.settings.model || 'default'}, theme=${inv.settings.theme || 'default'}${inv.settings.outputStyle ? `, outputStyle=${inv.settings.outputStyle}` : ''}`,
-      ...inv.hooks.map((h) => `hook ${h.event}${h.matcher ? `(${h.matcher})` : ''}: ${h.command} [${h.source}]`),
-      ...inv.plugins.filter((p) => p.enabled).map((p) => `${p.kind || 'plugin'} ${p.name}: ${(p.description || '').slice(0, 90)}`),
-      ...inv.skills.filter((sk) => sk.enabled).map((sk) => `skill ${sk.name}`),
-      ...inv.mcpServers.map((m) => `mcp ${m.name}`),
-    ].join('\n')}\n</current_setup>`,
-    `<current_rules>\n${(inv.instructions || []).map((r) => JSON.stringify(r)).join('\n') || '(none)'}\n</current_rules>`,
-    `<rule_templates>\n${INSTRUCTION_TEMPLATES.map((t) => `${t.stage}: ${t.text}`).join('\n')}\n</rule_templates>`,
-    `<removable_hooks>\n${settingsHooks.map((h) => JSON.stringify({ event: h.event, matcher: h.matcher, command: h.command })).join('\n') || '(none)'}\n</removable_hooks>`,
-    `<disablable_plugins>\n${disablable.map((p) => p.id).join('\n') || '(none)'}\n</disablable_plugins>`,
-    `<hook_templates>\n${HOOK_TEMPLATES.map((t) => `${t.event}${t.matcher ? `(${t.matcher})` : ''}: ${t.title} — ${t.command}`).join('\n')}\n</hook_templates>`,
-    `<plugin_candidates>\n${plugins.map((p) => `${p.id}: ${p.description.slice(0, 140)}`).join('\n')}\n</plugin_candidates>`,
-    `<skill_candidates>\n${skills.map((sk) => `${sk.id}: ${sk.description.slice(0, 140)}`).join('\n')}\n</skill_candidates>`,
+    ACTION_GUIDE,
+    currentSetup(ctx),
+    candidateBlocks(ctx),
     `<conversation>\n${convo.map((m) => `${m.role === 'user' ? 'Developer' : 'You'}: ${m.text}`).join('\n\n')}\n</conversation>`,
     'Reply with ONLY JSON:',
     '{"reply": "<your message to the developer>", "actions": [{"type": "hook", "event": "...", "matcher": null, "command": "...", "timeout": null, "why": "<short>"}, {"type": "remove-hook", "event": "...", "matcher": null, "command": "...", "why": "<short>"}, {"type": "plugin", "id": "...", "why": "<short>"}, {"type": "disable-plugin", "id": "...", "why": "<short>"}, {"type": "skill", "id": "...", "why": "<short>"}, {"type": "rule", "stage": "...", "text": "...", "why": "<short>"}, {"type": "remove-rule", "stage": "...", "text": "...", "why": "<short>"}]}',
   ].join('\n');
 
   const parsed = extractJsonObject(await runClaude(prompt, model)) || {};
-  const actions = validateAdvisorActions(parsed.actions, { inv, plugins, skills, settingsHooks, disablable });
+  const actions = validateAdvisorActions(parsed.actions, ctx);
   return { reply: String(parsed.reply || parsed.summary || '').slice(0, 2000), actions };
 }

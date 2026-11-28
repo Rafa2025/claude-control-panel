@@ -19,6 +19,7 @@ import {
   listBackups, previewRestore, applyRestore,
 } from './config.js';
 import { testHook, sampleEvent } from './hooktest.js';
+import { analyzePipeline } from './analyst.js';
 import { PROJECT_ROOT } from './paths.js';
 import { runChecks } from './checks.js';
 import { listItemFiles, readItemFile } from './files.js';
@@ -170,6 +171,11 @@ app.get('/api/plugins/available', wrap(async (req, res) => {
 app.post('/api/pipeline/assist', wrap(async (req, res) => {
   const [inv, market] = await Promise.all([getInventory(), getMarketplace()]);
   res.json(await assistPipeline(inv, market.skills || [], req.body?.messages, req.body?.model));
+}));
+
+app.post('/api/pipeline/analyze', wrap(async (req, res) => {
+  const [inv, market] = await Promise.all([getInventory(), getMarketplace()]);
+  res.json(await analyzePipeline(inv, market.skills || [], req.body?.model));
 }));
 
 app.get('/api/plugins/detail', wrap(async (req, res) => {

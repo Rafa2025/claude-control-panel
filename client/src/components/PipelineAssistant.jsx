@@ -51,11 +51,41 @@ function stepTitle(a) {
   if (a.type === 'rule' || a.type === 'remove-rule') return `${a.stage} — ${a.text}`;
   if (a.type === 'hook' || a.type === 'remove-hook') {
     // A script path reads best as its file name; an inline command as its start.
-    const path = a.command.split(/\s+/).map((t) => t.replace(/^["']|["']$/g, '')).find((t) => /^(\/|~\/|\$\{?HOME\}?\/)/.test(t));
+    const path = a.command.split(/\s+/).map((t) => t.replace(/^["']|["']$/g, '')).find((t) => /^(\/[\w.]|~\/|\$\{?HOME\}?\/)/.test(t));
     const label = path ? path.split('/').pop() : a.command.length > 48 ? `${a.command.slice(0, 48)}…` : a.command;
     return `${a.event}${a.matcher ? ` · ${a.matcher}` : ''} — ${label}`;
   }
   return a.name;
+}
+
+// One proposed step with its control: hooks and rules open the diff-confirmed
+// editors; installs and disables are two-click. Shared with the pipeline analyst.
+export function ActionStep({ a, done, stale, handlers, onDone }) {
+  const { onAddHook, onRemoveHook, onAddRule, onRemoveRule } = handlers;
+  let control = null;
+  if (done) control = <span className="flash-msg">✓</span>;
+  else if (stale) control = null;
+  else if (a.type === 'hook') control = <button className="btn btn-mini btn-primary" onClick={() => onAddHook(a, onDone)}>Review</button>;
+  else if (a.type === 'remove-hook') control = <button className="btn btn-mini btn-primary" onClick={() => onRemoveHook(a, onDone)}>Review</button>;
+  else if (a.type === 'rule') control = <button className="btn btn-mini btn-primary" onClick={() => onAddRule(a, onDone)}>Review</button>;
+  else if (a.type === 'remove-rule') control = <button className="btn btn-mini btn-primary" onClick={() => onRemoveRule(a, onDone)}>Review</button>;
+  else if (a.type === 'plugin') {
+    control = <ConfirmButton label="Install" busyLabel="Installing…" title={`claude plugin install ${a.id} --scope user`} run={() => api.installPlugin(a.id)} onDone={onDone} />;
+  } else if (a.type === 'disable-plugin') {
+    control = <ConfirmButton label="Disable" busyLabel="Disabling…" title={`claude plugin disable ${a.id} --scope user`} run={() => api.setPluginEnabled(a.id, false)} onDone={onDone} />;
+  } else if (a.type === 'skill') {
+    control = <ConfirmButton label="Install" busyLabel="Installing…" title={`anthropics/skills → ~/.claude/skills/${a.id}/`} run={() => api.installSkill(a.id)} onDone={onDone} />;
+  }
+  return (
+    <div className={`assistant-step ${done ? 'done' : ''} ${stale ? 'stale' : ''}`} title={a.command || a.text || a.description}>
+      <span className={`badge ${a.type.startsWith('remove') || a.type.startsWith('disable') ? 'badge-warn' : ''}`}>{TYPE_LABEL[a.type]}</span>
+      <div className="assistant-step-text">
+        <span className="assistant-step-title">{stepTitle(a)}</span>
+        <span className="muted">{a.why}</span>
+      </div>
+      {control}
+    </div>
+  );
 }
 
 function describe(a) {
@@ -107,38 +137,16 @@ export default function PipelineAssistant({ onAddHook, onRemoveHook, onAddRule, 
     setBusy(false);
   };
 
-  const step = (m, mi, a, ai) => {
-    const done = (m.done || []).includes(ai);
-    const active = mi === lastPlan && !done;
-    let control = null;
-    if (done) control = <span className="flash-msg">✓</span>;
-    else if (!active) control = null;
-    else if (a.type === 'hook') control = <button className="btn btn-mini btn-primary" onClick={() => onAddHook(a, () => markDone(mi, ai))}>Review</button>;
-    else if (a.type === 'remove-hook') control = <button className="btn btn-mini btn-primary" onClick={() => onRemoveHook(a, () => markDone(mi, ai))}>Review</button>;
-    else if (a.type === 'rule') control = <button className="btn btn-mini btn-primary" onClick={() => onAddRule(a, () => markDone(mi, ai))}>Review</button>;
-    else if (a.type === 'remove-rule') control = <button className="btn btn-mini btn-primary" onClick={() => onRemoveRule(a, () => markDone(mi, ai))}>Review</button>;
-    else if (a.type === 'plugin') {
-      control = <ConfirmButton label="Install" busyLabel="Installing…" title={`claude plugin install ${a.id} --scope user`} run={() => api.installPlugin(a.id)} onDone={() => markDone(mi, ai)} />;
-    } else if (a.type === 'disable-plugin') {
-      control = <ConfirmButton label="Disable" busyLabel="Disabling…" title={`claude plugin disable ${a.id} --scope user`} run={() => api.setPluginEnabled(a.id, false)} onDone={() => markDone(mi, ai)} />;
-    } else if (a.type === 'skill') {
-      control = <ConfirmButton label="Install" busyLabel="Installing…" title={`anthropics/skills → ~/.claude/skills/${a.id}/`} run={() => api.installSkill(a.id)} onDone={() => markDone(mi, ai)} />;
-    }
-    return (
-      <div
-        key={ai}
-        className={`assistant-step ${done ? 'done' : ''} ${mi !== lastPlan ? 'stale' : ''}`}
-        title={a.command || a.text || a.description}
-      >
-        <span className={`badge ${a.type.startsWith('remove') || a.type.startsWith('disable') ? 'badge-warn' : ''}`}>{TYPE_LABEL[a.type]}</span>
-        <div className="assistant-step-text">
-          <span className="assistant-step-title">{stepTitle(a)}</span>
-          <span className="muted">{a.why}</span>
-        </div>
-        {control}
-      </div>
-    );
-  };
+  const step = (m, mi, a, ai) => (
+    <ActionStep
+      key={ai}
+      a={a}
+      done={(m.done || []).includes(ai)}
+      stale={mi !== lastPlan}
+      handlers={{ onAddHook, onRemoveHook, onAddRule, onRemoveRule }}
+      onDone={() => markDone(mi, ai)}
+    />
+  );
 
   return (
     <div className="assistant glass">
