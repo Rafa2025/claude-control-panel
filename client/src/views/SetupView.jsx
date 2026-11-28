@@ -3,8 +3,6 @@ import { AnimatePresence } from 'framer-motion';
 import { api } from '../api.js';
 import FileViewer from '../components/FileViewer.jsx';
 import { LIFECYCLE } from '../components/PipelineDiagram.jsx';
-import HealthPanel from '../components/HealthPanel.jsx';
-import ContextCost from '../components/ContextCost.jsx';
 import SubTabs from '../components/SubTabs.jsx';
 import SkillsManager from './SkillsManager.jsx';
 
@@ -127,12 +125,10 @@ export default function SetupView({ active = true }) {
   const [busyPlugin, setBusyPlugin] = useState(null);
   const [flash, setFlash] = useState(null);
   const [viewing, setViewing] = useState(null); // { kind, id, title }
-  // Bumped on every reload so health checks and token costs refresh with the inventory.
-  const [version, setVersion] = useState(0);
 
   const load = () =>
     api.inventory()
-      .then((d) => { setInv(d); setError(null); setVersion((v) => v + 1); })
+      .then((d) => { setInv(d); setError(null); })
       .catch((e) => setError(e.message));
 
   // Reload whenever the page is shown — plugins may have been installed or hooks edited elsewhere.
@@ -157,8 +153,6 @@ export default function SetupView({ active = true }) {
 
   const installed = inv.plugins.filter((p) => p.installed);
   const missing = inv.plugins.filter((p) => !p.installed);
-  const { settings } = inv;
-  const perms = settings.permissions;
 
   const tabs = [
     {
@@ -171,7 +165,6 @@ export default function SetupView({ active = true }) {
     { id: 'plugins', label: 'Plugins & mods', count: installed.length },
     { id: 'hooks', label: 'Hooks', count: inv.hooks.length },
     { id: 'mcp', label: 'MCP & agents', count: inv.mcpServers.length + inv.agents.length + inv.commands.length },
-    { id: 'health', label: 'Health & settings' },
   ];
 
   return (
@@ -239,33 +232,6 @@ export default function SetupView({ active = true }) {
         )
       )}
 
-      {tab === 'health' && (
-        <>
-          <Section title="Health">
-            <HealthPanel version={version} />
-          </Section>
-          <Section title="Context cost">
-            <ContextCost version={version} />
-          </Section>
-          <Section title="Settings">
-            <div className="panel glass setup-settings mono">
-              <div><span className="muted">model</span> {settings.model || 'default'}</div>
-              <div><span className="muted">theme</span> {settings.theme || 'default'}</div>
-              <div><span className="muted">output style</span> {settings.outputStyle || 'default'}</div>
-              <div><span className="muted">status line</span> {settings.statusLine || 'none'}</div>
-              <div><span className="muted">permission mode</span> {perms.defaultMode || 'default'}</div>
-              <div>
-                <span className="muted">permission rules</span> {perms.allow.length} allow · {perms.ask.length} ask · {perms.deny.length} deny
-              </div>
-              <div><span className="muted">env</span> {settings.envKeys.join(', ') || 'none'}</div>
-              <div>
-                <span className="muted">CLAUDE.md</span>{' '}
-                {inv.claudeMd ? `${inv.claudeMd.path} · ${(inv.claudeMd.bytes / 1024).toFixed(1)} KB` : 'none'}
-              </div>
-            </div>
-          </Section>
-        </>
-      )}
     </div>
   );
 }

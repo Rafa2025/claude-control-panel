@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import PipelineView from './views/PipelineView.jsx';
 import SetupView from './views/SetupView.jsx';
 import MarketplaceView from './views/MarketplaceView.jsx';
+import HealthView from './views/HealthView.jsx';
 import { api } from './api.js';
 import Icon from './components/Icon.jsx';
 
@@ -32,8 +33,9 @@ const PAGES = [
   ['pipeline', 'Pipeline'],
   ['setup', 'Setup'],
   ['market', 'Marketplace'],
+  ['health', 'Health'],
 ];
-const PAGE_ICON = { pipeline: 'pipeline', setup: 'setup', market: 'market' };
+const PAGE_ICON = { pipeline: 'pipeline', setup: 'setup', market: 'market', health: 'health' };
 
 export default function App() {
   const [view, setView] = useState('pipeline');
@@ -49,6 +51,8 @@ export default function App() {
               key={id}
               className={`nav-btn ${view === id ? 'active' : ''}`}
               aria-current={view === id ? 'page' : undefined}
+              aria-label={label}
+              title={label}
               onClick={() => setView(id)}
             >
               <Icon name={PAGE_ICON[id]} size={17} />
@@ -66,6 +70,7 @@ export default function App() {
         <div hidden={view !== 'pipeline'}><PipelineView active={view === 'pipeline'} /></div>
         <div hidden={view !== 'setup'}><SetupView active={view === 'setup'} /></div>
         <div hidden={view !== 'market'}><MarketplaceView active={view === 'market'} /></div>
+        <div hidden={view !== 'health'}><HealthView active={view === 'health'} /></div>
       </main>
     </div>
   );

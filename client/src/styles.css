@@ -840,3 +840,9 @@ h3.md-h { font-size: 17px; } h4.md-h { font-size: 15px; } h5.md-h, h6.md-h { fon
 
 /* controls that sit in a row with inputs and the model picker share one height */
 .assistant-bar .btn, .discover-bar .btn, .scout-head .btn { height: 36px; display: inline-flex; align-items: center; }
+
+/* narrow phones: icons only, the current page keeps its label */
+@media (max-width: 520px) {
+  .sidebar .nav { gap: 2px; }
+  .sidebar .nav-btn:not(.active) span { display: none; }
+}

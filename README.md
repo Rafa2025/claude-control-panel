@@ -9,7 +9,7 @@ digging through `~/.claude` by hand. Runs on localhost for a single user, native
 
 ## Features
 
-Three pages:
+Four pages:
 
 ### Pipeline
 - A diagram of the **session pipeline as stages**: what loads at session start (CLAUDE.md, skills, plugins, mods, MCP, subagents, commands) → User prompt → Clarify → Before tools → Permission → Execute → Review loop → Ask the user → Compact & end. Each stage shows the Claude Code events it covers, the hooks on them, and its **rules**; stages with nothing configured are dashed.
@@ -28,7 +28,6 @@ Where everything is, in sub-tabs:
 - **Plugins & mods** — plugins, mods (desktop-app UI plugins) and themes with an enable/disable toggle (`claude plugin enable|disable --scope user`, applies to new sessions), plus your marketplaces.
 - **Hooks** — every hook by event and where it comes from.
 - **MCP & agents** — MCP servers, subagents and slash commands (user-level and from plugins).
-- **Health & settings** — health checks (invalid `settings.json`, missing or non-executable hook scripts, broken skill symlinks, skill folders without `SKILL.md`, plugins enabled but not installed, MCP servers waiting for auth, each with a fix), the always-on **context cost** per item (plugins via `claude plugin details`, the rest estimated at 4 chars ≈ 1 token), and key settings.
 
 Click any skill, plugin, mod, theme, hook, subagent or command to browse its files read-only (file tree + contents). The server resolves each item to its own folder or script and refuses paths outside it.
 
@@ -39,6 +38,9 @@ Secret-bearing values (env, MCP env/headers) are shown as key names only.
 ### Marketplace
 - **Plugins** — search every plugin in your registered marketplaces (most-installed first) and install with `claude plugin install --scope user` after a confirm step. **Pick for me** asks a model (your choice) to choose plugins that fit your setup and recent projects; it only returns plugins that really exist in the catalog.
 - **Skills** — browse and install skills from [`anthropics/skills`](https://github.com/anthropics/skills) with a confirm step, update detection by git blob SHA, and **AI Scout**, which web-searches for open-source skills on a topic.
+
+### Health
+- Health checks (invalid `settings.json`, missing or non-executable hook scripts, broken skill symlinks, skill folders without `SKILL.md`, plugins enabled but not installed, MCP servers waiting for auth, each with a fix), the always-on **context cost** per item (plugins via `claude plugin details`, the rest estimated at 4 chars ≈ 1 token), and key settings.
 
 ### Everywhere
 - Model picker (Haiku / Sonnet / Opus) for every AI-backed action.
