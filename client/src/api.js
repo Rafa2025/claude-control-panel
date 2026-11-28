@@ -36,8 +36,6 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ topic, model }),
     }),
-  sessions: () => request('/api/sessions'),
-  sessionActivity: (id) => request(`/api/sessions/${encodeURIComponent(id)}/activity`),
   inventory: () => request('/api/inventory'),
   setPluginEnabled: (id, enabled) =>
     request(`/api/plugins/${encodeURIComponent(id)}/state`, {
@@ -45,10 +43,22 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ enabled }),
     }),
+  itemFiles: (kind, id) =>
+    request(`/api/files?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`),
+  itemFile: (kind, id, path) =>
+    request(`/api/files/content?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}`),
   checks: () => request('/api/checks'),
   contextCost: () => request('/api/cost'),
   hookTemplates: () => request('/api/hook-templates'),
   availablePlugins: (q) => request(`/api/plugins/available?q=${encodeURIComponent(q || '')}`),
+  assistPipeline: (messages, model) =>
+    request('/api/pipeline/assist', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages, model }),
+    }),
+  pluginDetail: (id) => request(`/api/plugins/detail?id=${encodeURIComponent(id)}`),
+  skillDoc: (id) => request(`/api/marketplace/${encodeURIComponent(id)}/doc`),
   aiPickPlugins: (model) =>
     request('/api/plugins/ai-pick', {
       method: 'POST',
@@ -61,6 +71,18 @@ export const api = {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ op }),
+    }),
+  previewInstruction: (op) =>
+    request('/api/instructions/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op }),
+    }),
+  applyInstruction: (op, before) =>
+    request('/api/instructions/apply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op, before }),
     }),
   applyHook: (op, before) =>
     request('/api/hooks/apply', {
@@ -90,27 +112,5 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ update: true }),
     }),
-  advisorAnalyze: (requestText, model) =>
-    request('/api/advisor/analyze', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ request: requestText, model }),
-    }),
-  advisorFinalize: (requestText, answers, model) =>
-    request('/api/advisor/finalize', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ request: requestText, answers, model }),
-    }),
-  advisorExport: (draftPrompt) =>
-    request('/api/advisor/export', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ draftPrompt }),
-    }),
-  advisorHistory: () => request('/api/advisor/history'),
-  advisorHistoryDelete: (id) =>
-    request(`/api/advisor/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   usage: () => request('/api/usage'),
-  health: () => request('/api/health'),
 };

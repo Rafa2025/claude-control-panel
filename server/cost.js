@@ -15,7 +15,11 @@ async function pluginTokens(p) {
   if (pluginCache.has(key)) return pluginCache.get(key);
   let tokens = null;
   try {
-    const { stdout } = await pexecFile('claude', ['plugin', 'details', p.id], { timeout: 30_000 });
+    // App-installed plugins aren't in the CLI's registry; point it at the folder.
+    const args = p.source === 'claude-app'
+      ? ['--plugin-dir', p.installPath, 'plugin', 'details', p.name]
+      : ['plugin', 'details', p.id];
+    const { stdout } = await pexecFile('claude', args, { timeout: 30_000 });
     const m = stdout.match(/Always-on:\s*~?([\d.,]+)\s*(k)?\s*tok/i);
     if (m) tokens = Math.round(parseFloat(m[1].replace(/,/g, '')) * (m[2] ? 1000 : 1));
   } catch { /* leave null: shown as "not measured" */ }

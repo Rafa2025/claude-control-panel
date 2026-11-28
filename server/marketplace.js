@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { SKILLS_DIR } from './skills.js';
+import { SKILLS_DIR, SYNCED_DIR } from './skills.js';
 
 const REPO = 'anthropics/skills';
 const BRANCH = 'main';
@@ -98,6 +98,17 @@ async function isInstalled(id) {
   }
 }
 
+// Synced from claude.ai: ~/.claude/skills/synced/<bucket>/<id>/
+async function isSynced(id) {
+  try {
+    for (const bucket of await fs.readdir(SYNCED_DIR)) {
+      if (bucket.startsWith('.')) continue;
+      if (await fs.stat(path.join(SYNCED_DIR, bucket, id, 'SKILL.md')).then(() => true).catch(() => false)) return true;
+    }
+  } catch { /* no synced skills */ }
+  return false;
+}
+
 // git blob sha1: sha1("blob <byteLength>\0" + content) — matches the tree API's SHAs
 function gitBlobSha(buf) {
   return crypto
@@ -131,14 +142,26 @@ export async function getMarketplace() {
   const skills = await Promise.all(
     catalog.map(async (s) => {
       const installed = await isInstalled(s.id);
+      const synced = !installed && (await isSynced(s.id));
       return {
         ...s,
-        installed,
+        installed: installed || synced,
+        synced,
         updateAvailable: installed ? await hasUpdate(s, filesBySkill) : false,
       };
     })
   );
   return { available: true, repo: REPO, skills };
+}
+
+// Full SKILL.md for the marketplace detail panel.
+export async function getSkillDoc(id) {
+  if (!SAFE_NAME.test(id || '')) throw Object.assign(new Error('Invalid skill id'), { status: 400 });
+  const { catalog } = await loadCatalog();
+  const entry = catalog.find((s) => s.id === id);
+  if (!entry) throw Object.assign(new Error('Skill not in marketplace catalog'), { status: 404 });
+  const text = await (await ghFetch(`${RAW_BASE}/${entry.dir}/SKILL.md`)).text();
+  return { id, doc: text.slice(0, 60_000) };
 }
 
 export async function installSkill(id, { update = false } = {}) {

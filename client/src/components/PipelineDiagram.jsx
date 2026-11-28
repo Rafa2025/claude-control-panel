@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { ReactFlow, Background, Controls, Handle, Position } from '@xyflow/react';
+import React, { useEffect, useMemo } from 'react';
+import { ReactFlow, Background, Controls, Handle, Position, useReactFlow, useStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
 // Hook events in the order they fire during a session.
@@ -8,8 +8,8 @@ export const LIFECYCLE = [
   'Notification', 'SubagentStop', 'Stop', 'PreCompact', 'SessionEnd',
 ];
 
-const ROW = 96;
-const HOOK_W = 250;
+const ROW = 104;
+const ITEM_W = 250;
 
 function ContextNode({ data }) {
   return (
@@ -21,29 +21,33 @@ function ContextNode({ data }) {
   );
 }
 
-function EventNode({ data }) {
+// A stage of the session pipeline: one or more Claude Code events, plus rules.
+function StageNode({ data }) {
+  const { stage, empty } = data;
   return (
-    <div className="pf-node pf-event">
+    <div className={`pf-node pf-event pf-stage ${empty ? 'empty' : ''}`}>
       <Handle type="target" position={Position.Top} id="top" />
       <Handle type="target" position={Position.Left} id="left" />
-      <span className="pf-label mono">{data.event}</span>
-      <button
-        className="pf-add nodrag"
-        title={`Add a hook on ${data.event}`}
-        onClick={() => data.onAdd(data.event)}
-      >
-        +
-      </button>
+      <div className="pf-stage-text">
+        <span className="pf-label">{stage.title}</span>
+        <span className="pf-sub mono">{stage.events.length ? stage.events.join(' · ') : 'rules'}</span>
+      </div>
+      <button className="pf-add nodrag" title={`Add to ${stage.title}`} onClick={() => data.onAdd(stage)}>+</button>
       <Handle type="source" position={Position.Bottom} id="bottom" />
       <Handle type="source" position={Position.Right} id="right" />
     </div>
   );
 }
 
+function hookLabel(command) {
+  const path = (command || '').split(/\s+/).map((t) => t.replace(/^["']|["']$/g, '')).find((t) => /^(\/|~\/|\$\{?HOME\}?\/)/.test(t));
+  if (path) return path.split('/').pop();
+  return command && command.length > 34 ? `${command.slice(0, 34)}…` : command;
+}
+
 function HookNode({ data }) {
-  const { hook } = data;
+  const { hook, showEvent } = data;
   const editable = hook.source === 'settings';
-  const script = (hook.command || hook.type).split(/\s+/)[0].split('/').pop();
   return (
     <button
       className={`pf-node pf-hook nodrag ${editable ? '' : 'readonly'}`}
@@ -51,25 +55,53 @@ function HookNode({ data }) {
       onClick={() => editable && data.onSelect(hook)}
     >
       <Handle type="target" position={Position.Left} />
-      <span className="pf-label mono">{script}</span>
+      <span className="pf-label mono">{hookLabel(hook.command) || hook.type}</span>
       <span className="pf-sub">
+        {showEvent ? `${hook.event} · ` : ''}
         {hook.matcher ? `${hook.matcher} · ` : ''}
-        {hook.source === 'settings' ? 'settings.json' : hook.source.replace(/^plugin:/, '')}
+        {hook.source === 'settings' ? 'hook' : hook.source.replace(/^plugin:/, '').replace(/^app:/, '')}
       </span>
     </button>
   );
 }
 
-const nodeTypes = { context: ContextNode, event: EventNode, hook: HookNode };
+// A CLAUDE.md pipeline rule — what Claude is told to do at this stage.
+function RuleNode({ data }) {
+  return (
+    <button className="pf-node pf-hook pf-rule nodrag" title={`${data.rule.text}\nClick to remove`} onClick={() => data.onSelect(data.rule)}>
+      <Handle type="target" position={Position.Left} />
+      <span className="pf-label">{data.rule.text}</span>
+      <span className="pf-sub">rule · CLAUDE.md</span>
+    </button>
+  );
+}
 
-export default function PipelineDiagram({ inventory, onAddHook, onSelectHook }) {
+const nodeTypes = { context: ContextNode, stage: StageNode, hook: HookNode, rule: RuleNode };
+const FIT = { padding: 0.15 };
+
+// Re-fit whenever the canvas is resized (window, phone width, page shown again)
+// or the graph changes — the built-in fitView only runs once on mount.
+function AutoFit() {
+  const { fitView } = useReactFlow();
+  const width = useStore((st) => st.width);
+  const height = useStore((st) => st.height);
+  const count = useStore((st) => st.nodeLookup.size);
+  useEffect(() => {
+    if (width && height && count) fitView(FIT);
+  }, [width, height, count, fitView]);
+  return null;
+}
+
+export default function PipelineDiagram({ inventory, onAdd, onSelectHook, onSelectRule }) {
   const { nodes, edges } = useMemo(() => {
     const nodes = [];
     const edges = [];
     const inv = inventory;
     const enabled = inv.plugins.filter((p) => p.enabled && p.installed);
+    const stages = inv.stages;
+    const firstStage = `st:${stages[0].id}`;
 
-    // What gets loaded into every session, feeding SessionStart.
+    // What gets loaded into every session, feeding the first stage.
     const context = [
       ['CLAUDE.md', inv.claudeMd ? 1 : 0],
       ['skills', inv.skills.filter((s) => s.enabled).length],
@@ -82,31 +114,36 @@ export default function PipelineDiagram({ inventory, onAddHook, onSelectHook }) 
     context.forEach(([label, count], i) => {
       const id = `ctx:${label}`;
       nodes.push({ id, type: 'context', position: { x: 0, y: i * 62 }, data: { label, count } });
-      edges.push({ id: `e:${id}`, source: id, target: 'ev:SessionStart', targetHandle: 'left', animated: count > 0 });
+      edges.push({ id: `e:${id}`, source: id, target: firstStage, targetHandle: 'left', animated: count > 0 });
     });
 
-    const extra = [...new Set(inv.hooks.map((h) => h.event))].filter((e) => !LIFECYCLE.includes(e));
-    [...LIFECYCLE, ...extra].forEach((event, i) => {
-      const id = `ev:${event}`;
-      nodes.push({ id, type: 'event', position: { x: 230, y: i * ROW }, data: { event, onAdd: onAddHook } });
-      if (i > 0) {
-        const prev = i - 1 < LIFECYCLE.length ? LIFECYCLE[i - 1] : extra[i - 1 - LIFECYCLE.length];
-        edges.push({ id: `flow:${event}`, source: `ev:${prev}`, sourceHandle: 'bottom', target: id, targetHandle: 'top' });
-      }
-      inv.hooks.filter((h) => h.event === event).forEach((hook, j) => {
-        const hid = `hook:${event}:${j}`;
-        nodes.push({
-          id: hid,
-          type: 'hook',
-          position: { x: 480 + j * (HOOK_W + 20), y: i * ROW - 4 },
-          data: { hook, onSelect: onSelectHook },
-        });
-        edges.push({ id: `e:${hid}`, source: id, sourceHandle: 'right', target: hid, animated: true });
+    // Events not covered by a stage still show, under the last stage.
+    const covered = new Set(stages.flatMap((st) => st.events));
+    const stageOf = (event) => stages.find((st) => st.events.includes(event)) || stages.at(-1);
+
+    stages.forEach((stage, i) => {
+      const id = `st:${stage.id}`;
+      const hooks = inv.hooks.filter((h) => stageOf(h.event).id === stage.id);
+      const rules = (inv.instructions || []).filter((r) => r.stage === stage.id);
+      nodes.push({
+        id,
+        type: 'stage',
+        position: { x: 230, y: i * ROW },
+        data: { stage, empty: hooks.length + rules.length === 0, onAdd },
+      });
+      if (i > 0) edges.push({ id: `flow:${stage.id}`, source: `st:${stages[i - 1].id}`, sourceHandle: 'bottom', target: id, targetHandle: 'top' });
+      const items = [
+        ...hooks.map((hook) => ({ type: 'hook', data: { hook, showEvent: stage.events.length > 1 || !covered.has(hook.event), onSelect: onSelectHook } })),
+        ...rules.map((rule) => ({ type: 'rule', data: { rule, onSelect: onSelectRule } })),
+      ];
+      items.forEach((item, j) => {
+        const iid = `${item.type}:${stage.id}:${j}`;
+        nodes.push({ id: iid, type: item.type, position: { x: 500 + j * (ITEM_W + 20), y: i * ROW - 2 }, data: item.data });
+        edges.push({ id: `e:${iid}`, source: id, sourceHandle: 'right', target: iid, animated: true });
       });
     });
     return { nodes, edges };
-  }, [inventory, onAddHook, onSelectHook]);
-
+  }, [inventory, onAdd, onSelectHook, onSelectRule]);
   return (
     <div className="pipeline glass">
       <ReactFlow
@@ -117,12 +154,13 @@ export default function PipelineDiagram({ inventory, onAddHook, onSelectHook }) 
         nodesConnectable={false}
         elementsSelectable={false}
         fitView
-        fitViewOptions={{ padding: 0.15 }}
-        minZoom={0.3}
+        fitViewOptions={FIT}
+        minZoom={0.15}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={20} size={1} />
         <Controls showInteractive={false} />
+        <AutoFit />
       </ReactFlow>
     </div>
   );

@@ -55,32 +55,28 @@ await send('Page.enable');
 await send('Runtime.enable');
 await send('Page.navigate', { url: 'http://localhost:5173' });
 await sleep(3000);
-await shot('ccp-1-skills');
+await shot('ccp-1-pipeline');
+console.log('pipeline nodes:', await evalJs(`document.querySelectorAll('.react-flow__node').length`));
 
-// sample animated opacity of first cards
-console.log('card opacities:', await evalJs(
-  `[...document.querySelectorAll('.skill-card')].slice(0,3).map(e => getComputedStyle(e).opacity).join(',')`
-));
+const nav = (label) =>
+  evalJs(`[...document.querySelectorAll('.nav-btn')].find(b => b.textContent.includes('${label}'))?.click()`);
+
+// Setup → Skills sub-tab (default)
+await nav('Setup');
+await sleep(2000);
+await shot('ccp-2-setup-skills');
+console.log('skill cards:', await evalJs(`document.querySelectorAll('.skill-card').length`));
 
 // open the editor for the first editable skill
-await evalJs(`[...document.querySelectorAll('.btn-mini')][0]?.click()`);
+await evalJs(`[...document.querySelectorAll('.skill-card .btn-mini')][0]?.click()`);
 await sleep(1200);
-await shot('ccp-2-editor');
+await shot('ccp-3-editor');
 await evalJs(`document.querySelector('.editor-actions .btn')?.click()`); // cancel
 await sleep(400);
 
-// switch to sessions view
-await evalJs(`[...document.querySelectorAll('.nav-btn')].find(b => b.textContent.includes('Sessions'))?.click()`);
-await sleep(3500);
-await shot('ccp-3-sessions');
-
-console.log('sessions:', await evalJs(`document.querySelectorAll('.session-row').length`));
-
-// click a session → activity side panel
-await evalJs(`document.querySelector('.session-row')?.click()`);
-await sleep(2500);
-await shot('ccp-4-logpanel');
-console.log('log panel open:', await evalJs(`!!document.querySelector('.log-panel')`));
+await nav('Marketplace');
+await sleep(3000);
+await shot('ccp-4-marketplace');
 
 ws.close();
 chrome.kill();

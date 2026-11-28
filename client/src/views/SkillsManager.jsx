@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { api } from '../api.js';
 import DiffView from '../components/DiffView.jsx';
 import ModelSelect from '../components/ModelSelect.jsx';
+import FileViewer from '../components/FileViewer.jsx';
+import Icon from '../components/Icon.jsx';
 
 const SKILL_TEMPLATE = `---
 name: my-skill
@@ -27,7 +29,6 @@ function NewSkillModal({ onClose, onCreated }) {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState(null);
-  const [generatedBy, setGeneratedBy] = useState(null);
 
   const nameOk = /^[a-z0-9][a-z0-9-]{1,63}$/.test(name);
 
@@ -38,7 +39,6 @@ function NewSkillModal({ onClose, onCreated }) {
       const r = await api.generateSkill(description, model);
       setName(r.name);
       setContent(r.content);
-      setGeneratedBy(r.model);
       setMode('manual'); // land in the review/edit form — nothing written yet
     } catch (e) {
       setError(e.message);
@@ -95,13 +95,9 @@ function NewSkillModal({ onClose, onCreated }) {
 
         {mode === 'ai' ? (
           <>
-            <p className="muted new-skill-hint">
-              Describe the skill you want — what it should do and when Claude should use it.
-              The draft lands in the editor for your review; nothing is saved until you confirm.
-            </p>
             <textarea
               className="editor-textarea advisor-textarea"
-              placeholder="e.g. a skill that reviews my React components for accessibility problems…"
+              placeholder="What should the skill do, and when should Claude use it?"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               disabled={busy}
@@ -120,21 +116,19 @@ function NewSkillModal({ onClose, onCreated }) {
           </>
         ) : confirming ? (
           <>
-            <p className="confirm-warning">
-              ⚠ This will create <span className="mono">~/.claude/skills/{name}/SKILL.md</span> on disk.
-            </p>
+            <span className="muted mono">~/.claude/skills/{name}/SKILL.md</span>
             <pre className="diff new-skill-preview">{content}</pre>
             <div className="editor-actions">
               <button className="btn" onClick={() => setConfirming(false)} disabled={busy}>Back</button>
               <button className="btn btn-primary" onClick={create} disabled={busy}>
-                {busy ? 'Creating…' : 'Confirm create'}
+                {busy ? 'Creating…' : 'Create'}
               </button>
             </div>
           </>
         ) : (
           <>
             <label className="new-skill-name">
-              <span className="muted">Skill name (kebab-case)</span>
+              <span className="muted">Name</span>
               <input
                 className="search-input advisor-answer"
                 value={name}
@@ -147,9 +141,6 @@ function NewSkillModal({ onClose, onCreated }) {
                 <span className="error-text name-hint">lowercase letters, digits and dashes only</span>
               )}
             </label>
-            {generatedBy && (
-              <p className="muted new-skill-hint">Draft generated with {generatedBy} — review and edit before saving.</p>
-            )}
             <textarea
               className="editor-textarea"
               value={content}
@@ -164,7 +155,7 @@ function NewSkillModal({ onClose, onCreated }) {
                 onClick={() => setConfirming(true)}
                 disabled={busy || !nameOk || !content.trim()}
               >
-                Review & create
+                Review
               </button>
             </div>
           </>
@@ -221,14 +212,11 @@ function Editor({ skill, onClose, onSaved }) {
           <p className="muted">Loading…</p>
         ) : confirming ? (
           <>
-            <p className="confirm-warning">
-              ⚠ You are about to overwrite the skill file on disk. Review the changes:
-            </p>
             <DiffView original={original} edited={text} />
             <div className="editor-actions">
-              <button className="btn" onClick={() => setConfirming(false)}>Back to editor</button>
+              <button className="btn" onClick={() => setConfirming(false)}>Back</button>
               <button className="btn btn-danger" disabled={saving || text === original} onClick={save}>
-                {saving ? 'Writing…' : 'Confirm write to disk'}
+                {saving ? 'Saving…' : 'Save'}
               </button>
             </div>
           </>
@@ -247,7 +235,7 @@ function Editor({ skill, onClose, onSaved }) {
                 disabled={text === original}
                 onClick={() => setConfirming(true)}
               >
-                Review & save
+                Review
               </button>
             </div>
           </>
@@ -287,11 +275,7 @@ function DeleteConfirm({ skill, onClose, onDeleted }) {
           <h2>Delete skill</h2>
         </div>
         <p className="confirm-warning">
-          ⚠ This permanently deletes <span className="mono">~/.claude/skills/{skill.id}/</span> from
-          disk. This cannot be undone from the dashboard.
-        </p>
-        <p className="muted delete-hint">
-          Type the skill name <span className="mono delete-name">{skill.id}</span> to confirm:
+          Permanently deletes <span className="mono">~/.claude/skills/{skill.id}/</span>. Type its name to confirm.
         </p>
         <input
           className="search-input advisor-answer"
@@ -314,7 +298,28 @@ function DeleteConfirm({ skill, onClose, onDeleted }) {
   );
 }
 
-export default function SkillsManager() {
+// Where a non-personal skill comes from; it's managed there, not here.
+function originLabel(s) {
+  if (s.source === 'claude.ai') return 'claude.ai';
+  if (s.source.startsWith('plugin:')) return s.source.slice('plugin:'.length).replace(/^app:/, '').split('@')[0];
+  return s.source;
+}
+
+function sourceTitle(s) {
+  if (s.source === 'claude.ai') return 'Synced from claude.ai';
+  if (s.source.startsWith('plugin:')) return `From plugin ${s.source.slice('plugin:'.length)}`;
+  return s.source;
+}
+
+// Skill tool calls are recorded by invocation name: personal "x",
+// synced "anthropic-skills:x", plugin "<plugin>:x".
+function usedCount(usage, s) {
+  const name = s.dirName || s.id;
+  const plugin = s.source.startsWith('plugin:') ? s.source.slice('plugin:'.length).replace(/^app:/, '').split('@')[0] : null;
+  return usage[s.id] || usage[name] || usage[`anthropic-skills:${name}`] || (plugin && usage[`${plugin}:${name}`]) || 0;
+}
+
+export default function SkillsManager({ active = true }) {
   const [skills, setSkills] = useState(null);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -325,6 +330,7 @@ export default function SkillsManager() {
   const [conflictsOpen, setConflictsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(null);
+  const [viewing, setViewing] = useState(null);
 
   const load = () => {
     api.listSkills()
@@ -333,7 +339,8 @@ export default function SkillsManager() {
     api.skillUsage().then((r) => setUsage(r.usage || {})).catch(() => {});
     api.skillConflicts().then((r) => setConflicts(r.conflicts || [])).catch(() => {});
   };
-  useEffect(load, []);
+  // Reload whenever shown: skills may have been installed from Marketplace or the AI helper.
+  useEffect(() => { if (active) load(); }, [active]);
 
   const toggle = async (skill) => {
     // optimistic UI, revert on failure. The server physically moves the skill
@@ -361,10 +368,6 @@ export default function SkillsManager() {
   return (
     <div className="skills-view">
       <div className="view-head">
-        <h2 className="view-title">
-          Skills{' '}
-          <span className="count-chip">{q ? `${visible.length}/${skills.length}` : skills.length}</span>
-        </h2>
         <div className="search-box">
           <span className="search-icon">⌕</span>
           <input
@@ -388,7 +391,7 @@ export default function SkillsManager() {
             <span className="collapse-title">
               Possible conflicts <span className="count-chip">{conflicts.length}</span>
             </span>
-            <span className="muted mono">{conflictsOpen ? 'collapse' : 'expand'}</span>
+            <span className="muted">{conflictsOpen ? '▾' : '▸'}</span>
           </button>
           {conflictsOpen && (
             <div className="conflicts-list">
@@ -412,53 +415,49 @@ export default function SkillsManager() {
         {visible.map((s) => (
           <motion.div
             key={s.id}
-            className={`skill-card glass ${s.enabled ? 'on' : 'off'}`}
+            className={`skill-card glass ${s.enabled ? 'on' : 'off'} ${s.file ? 'clickable' : ''}`}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
+            onClick={s.file ? () => setViewing(s) : undefined}
+            title={[s.description, sourceTitle(s), usedCount(usage, s) > 0 ? `used ${usedCount(usage, s)}× in the last 30 days` : null]
+              .filter(Boolean).join('\n')}
           >
             <div className="skill-top">
               <span className="skill-name">{s.name}</span>
-              <button
-                className={`toggle ${s.enabled ? 'toggle-on' : ''}`}
-                title={
-                  s.enabled
-                    ? 'Disable — moves out of ~/.claude/skills so Claude stops loading it'
-                    : 'Enable — moves back into ~/.claude/skills'
-                }
-                onClick={() => toggle(s)}
-              >
-                <span className="toggle-knob" />
-              </button>
+              <div className="card-actions" onClick={(e) => e.stopPropagation()}>
+                {s.editable && (
+                  <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => setEditing(s)}>
+                    <Icon name="edit" />
+                  </button>
+                )}
+                {s.editable && (
+                  <button className="icon-btn icon-danger" title="Delete" aria-label="Delete" onClick={() => setDeleting(s)}>
+                    <Icon name="trash" />
+                  </button>
+                )}
+                {s.source === 'personal' ? (
+                  <button
+                    className={`toggle ${s.enabled ? 'toggle-on' : ''}`}
+                    title={s.enabled ? 'Disable' : 'Enable'}
+                    aria-label={s.enabled ? 'Disable' : 'Enable'}
+                    onClick={() => toggle(s)}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                ) : (
+                  <span className="skill-origin">{originLabel(s)}</span>
+                )}
+              </div>
             </div>
             <p className="skill-desc">{s.description}</p>
-            <div className="skill-meta">
-              <span className={`badge badge-${s.source}`}>{s.source}</span>
-              <span className={`badge ${s.enabled ? 'badge-active' : 'badge-inactive'}`}>
-                {s.enabled ? 'Enabled' : 'Disabled'}
-              </span>
-              {usage[s.id] > 0 && (
-                <span className="badge badge-usage" title="Skill tool calls in Claude Code sessions, last 30 days">
-                  used {usage[s.id]}x
-                </span>
-              )}
-              {s.editable && (
-                <button className="btn btn-mini" onClick={() => setEditing(s)}>
-                  Edit
-                </button>
-              )}
-              {s.editable && (
-                <button
-                  className="btn btn-mini btn-danger delete-btn"
-                  title="Delete this skill"
-                  onClick={() => setDeleting(s)}
-                >
-                  Delete
-                </button>
-              )}
-            </div>
           </motion.div>
         ))}
       </div>
+      <AnimatePresence>
+        {viewing && (
+          <FileViewer kind="skill" id={viewing.id} title={`Skill · ${viewing.name}`} onClose={() => setViewing(null)} />
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {editing && (
           <Editor

@@ -5,10 +5,11 @@ import DiffView from './DiffView.jsx';
 
 // Add a hook to an event, or remove an existing settings.json hook. Nothing is
 // written until the user has seen the exact settings.json diff.
-export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
-  const [matcher, setMatcher] = useState('');
-  const [command, setCommand] = useState('');
-  const [timeout, setTimeoutSec] = useState('');
+// `initial` prefills an add (used by the AI helper's proposed hooks).
+export default function HookEditor({ mode, event, hook, initial, onClose, onApplied }) {
+  const [matcher, setMatcher] = useState(initial?.matcher || '');
+  const [command, setCommand] = useState(initial?.command || '');
+  const [timeout, setTimeoutSec] = useState(initial?.timeout ? String(initial.timeout) : '');
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -77,15 +78,11 @@ export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
         {error && <p className="error-text">⚠ {error}</p>}
         {preview ? (
           <>
-            <p className="confirm-warning">
-              ⚠ This rewrites ~/.claude/settings.json (a backup is saved first). Hooks run
-              automatically in every Claude Code session. Review the change:
-            </p>
             <DiffView original={preview.before} edited={preview.after} />
             <div className="editor-actions">
               <button className="btn" onClick={() => setPreview(null)}>Back</button>
               <button className="btn btn-danger" disabled={busy} onClick={apply}>
-                {busy ? 'Writing…' : 'Confirm write to settings.json'}
+                {busy ? 'Saving…' : 'Save'}
               </button>
             </div>
           </>
@@ -93,7 +90,7 @@ export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
           <>
             {mode === 'remove' ? (
               <div className="hook-form mono">
-                <div><span className="muted">matcher</span> {hook.matcher || '(all)'}</div>
+                <div><span className="muted">matcher</span> {hook.matcher || 'all'}</div>
                 <div><span className="muted">command</span> {hook.command}</div>
                 {hook.timeout && <div><span className="muted">timeout</span> {hook.timeout}s</div>}
               </div>
@@ -101,17 +98,21 @@ export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
               <div className="hook-form">
                 {templates.length > 0 && (
                   <div className="hook-templates">
-                    <span className="muted">Start from a template (you can edit it before saving):</span>
                     {templates.map((t) => (
-                      <button key={t.id} className="btn btn-mini" onClick={() => useTemplate(t)} title={t.command}>
-                        {t.title} <span className="muted">· needs {t.requires}</span>
+                      <button
+                        key={t.id}
+                        className="btn btn-mini"
+                        onClick={() => useTemplate(t)}
+                        title={`${t.command}\nNeeds ${t.requires}`}
+                      >
+                        {t.title}
                       </button>
                     ))}
                   </div>
                 )}
                 <label>
-                  <span className="muted">Matcher (tool name or regex; empty = all)</span>
-                  <input className="search-input" value={matcher} onChange={(e) => setMatcher(e.target.value)} placeholder="Bash" />
+                  <span className="muted">Matcher</span>
+                  <input className="search-input" value={matcher} onChange={(e) => setMatcher(e.target.value)} placeholder="All tools" />
                 </label>
                 <label>
                   <span className="muted">Command</span>
@@ -123,7 +124,7 @@ export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
                   />
                 </label>
                 <label>
-                  <span className="muted">Timeout in seconds (optional)</span>
+                  <span className="muted">Timeout (s)</span>
                   <input
                     className="search-input"
                     type="number"
@@ -142,7 +143,7 @@ export default function HookEditor({ mode, event, hook, onClose, onApplied }) {
                 disabled={busy || (mode === 'add' && !command.trim())}
                 onClick={review}
               >
-                {busy ? 'Preparing…' : 'Review change'}
+                {busy ? 'Preparing…' : 'Review'}
               </button>
             </div>
           </>

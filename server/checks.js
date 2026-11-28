@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { CLAUDE_DIR } from './paths.js';
-import { SKILLS_DIR } from './skills.js';
+import { SKILLS_DIR, SYNCED_DIRNAME } from './skills.js';
 
 // Read-only health checks over the user-level setup. Each finding says what is
 // wrong and how to fix it; nothing here changes any file.
@@ -35,7 +35,7 @@ async function checkHooks(hooks) {
         out.push({
           level: 'error',
           area: 'hooks',
-          message: `${h.event} hook points to a missing file: ${raw}`,
+          message: `${h.event} hook: ${raw} is missing`,
           fix: 'Restore the script or remove the hook from the pipeline diagram.',
         });
         continue;
@@ -46,7 +46,7 @@ async function checkHooks(hooks) {
         out.push({
           level: 'error',
           area: 'hooks',
-          message: `${h.event} hook script is not executable: ${raw}`,
+          message: `${h.event} hook: ${raw} is not executable`,
           fix: `chmod +x ${raw}`,
         });
       }
@@ -64,7 +64,7 @@ async function checkSkillDirs() {
     return out;
   }
   for (const name of names) {
-    if (name.startsWith('.')) continue;
+    if (name.startsWith('.') || name === SYNCED_DIRNAME) continue;
     const p = path.join(SKILLS_DIR, name);
     const lst = await fs.lstat(p).catch(() => null);
     if (!lst) continue;
@@ -73,8 +73,8 @@ async function checkSkillDirs() {
       out.push({
         level: 'error',
         area: 'skills',
-        message: `Skill "${name}" is a broken symlink → ${await fs.readlink(p).catch(() => '?')}`,
-        fix: 'Delete the link or reinstall what it pointed to.',
+        message: `Skill "${name}": broken link`,
+        fix: `Points to ${await fs.readlink(p).catch(() => '?')}. Delete the link or reinstall what it pointed to.`,
       });
       continue;
     }
@@ -84,8 +84,8 @@ async function checkSkillDirs() {
         out.push({
           level: 'warn',
           area: 'skills',
-          message: `Folder "${name}" in ~/.claude/skills has no SKILL.md, so Claude Code won't load it as a skill`,
-          fix: 'Add a SKILL.md or move the folder out of ~/.claude/skills.',
+          message: `Skill folder "${name}" has no SKILL.md`,
+          fix: 'Claude Code ignores it. Add a SKILL.md or move the folder out of ~/.claude/skills.',
         });
       }
     }
@@ -100,7 +100,7 @@ function checkPlugins(inv) {
       out.push({
         level: 'warn',
         area: 'plugins',
-        message: `${p.id} is enabled in settings.json but not installed`,
+        message: `${p.id}: enabled but not installed`,
         fix: `claude plugin install ${p.id}  — or remove it from enabledPlugins.`,
       });
     }
@@ -116,8 +116,8 @@ async function checkMcpAuth() {
     return [{
       level: 'info',
       area: 'mcp',
-      message: `${names.length} MCP server${names.length > 1 ? 's were' : ' was'} last seen needing authentication: ${names.join(', ')}`,
-      fix: 'Authorize them with /mcp in a Claude Code session, or disable the ones you do not use.',
+      message: `${names.length} MCP server${names.length > 1 ? 's' : ''} need${names.length > 1 ? '' : 's'} auth`,
+      fix: `${names.join(', ')}\nAuthorize with /mcp in a Claude Code session, or disable the ones you do not use.`,
     }];
   } catch {
     return [];
@@ -133,8 +133,8 @@ async function checkSettingsJson() {
     return [{
       level: 'error',
       area: 'settings',
-      message: `~/.claude/settings.json is not valid JSON: ${err.message}`,
-      fix: 'Fix the syntax by hand — Claude Code ignores the whole file until then.',
+      message: 'settings.json is not valid JSON',
+      fix: `${err.message}\nClaude Code ignores the whole file until it is fixed.`,
     }];
   }
 }

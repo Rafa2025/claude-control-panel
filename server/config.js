@@ -94,18 +94,127 @@ export async function previewHookChange(op) {
   return { file: SETTINGS_FILE, before, after };
 }
 
+// Back up `before`, then atomically write `after` — through a symlink (dotfile
+// repos) rather than replacing it.
+async function writeWithBackup(file, before, after, backupName) {
+  await fs.mkdir(BACKUP_DIR, { recursive: true });
+  const backup = path.join(BACKUP_DIR, `${backupName}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  await fs.writeFile(backup, before);
+  const target = await fs.realpath(file).catch(() => file);
+  const tmp = `${target}.ccp-${process.pid}.tmp`;
+  await fs.writeFile(tmp, after);
+  await fs.rename(tmp, target);
+  return backup;
+}
+
 export async function applyHookChange(op, expectedBefore) {
   const { before, after } = await previewHookChange(op);
   if (before !== expectedBefore) {
     throw Object.assign(new Error('settings.json changed since the preview — review the diff again'), { status: 409 });
   }
-  await fs.mkdir(BACKUP_DIR, { recursive: true });
-  const backup = path.join(BACKUP_DIR, `settings-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-  await fs.writeFile(backup, before);
-  // Write through a symlinked settings.json (dotfile repos) instead of replacing the link.
-  const target = await fs.realpath(SETTINGS_FILE).catch(() => SETTINGS_FILE);
-  const tmp = `${target}.ccp-${process.pid}.tmp`;
-  await fs.writeFile(tmp, after);
-  await fs.rename(tmp, target);
+  const backup = await writeWithBackup(SETTINGS_FILE, before, after, 'settings.json');
   return { file: SETTINGS_FILE, backup };
+}
+
+// --- the session pipeline: stages, and the instructions that make them happen ---
+// Hooks fire on fixed Claude Code events; behaviours like "clarify first" or "review
+// before finishing" are instructions. Those live in a managed section of
+// ~/.claude/CLAUDE.md, which Claude Code loads into every session.
+
+export const STAGES = [
+  { id: 'start', title: 'Session start', events: ['SessionStart'] },
+  { id: 'prompt', title: 'User prompt', events: ['UserPromptSubmit'] },
+  { id: 'clarify', title: 'Clarify', events: [] },
+  { id: 'pretool', title: 'Before tools', events: ['PreToolUse'] },
+  { id: 'permission', title: 'Permission', events: ['PermissionRequest'] },
+  { id: 'execute', title: 'Execute', events: ['PostToolUse'] },
+  { id: 'review', title: 'Review loop', events: ['Stop', 'SubagentStop'] },
+  { id: 'ask', title: 'Ask the user', events: ['Notification'] },
+  { id: 'end', title: 'Compact & end', events: ['PreCompact', 'SessionEnd'] },
+];
+const STAGE_IDS = new Set(STAGES.map((st) => st.id));
+
+const CLAUDE_MD = path.join(CLAUDE_DIR, 'CLAUDE.md');
+const BLOCK_START = '<!-- ccp:pipeline:start -->';
+const BLOCK_END = '<!-- ccp:pipeline:end -->';
+const RULE_RE = /^- \*\*[^*]+\*\*: (.+) <!-- ccp:([a-z]+) -->$/;
+
+async function readClaudeMd() {
+  try {
+    return await fs.readFile(CLAUDE_MD, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return '';
+    throw err;
+  }
+}
+
+function parseRules(text) {
+  const a = text.indexOf(BLOCK_START);
+  const b = text.indexOf(BLOCK_END);
+  if (a === -1 || b < a) return [];
+  return text.slice(a, b).split('\n')
+    .map((line) => RULE_RE.exec(line.trim()))
+    .filter((m) => m && STAGE_IDS.has(m[2]))
+    .map((m) => ({ stage: m[2], text: m[1] }));
+}
+
+export async function readInstructions() {
+  return parseRules(await readClaudeMd());
+}
+
+function renderBlock(rules) {
+  const title = Object.fromEntries(STAGES.map((st) => [st.id, st.title]));
+  const ordered = STAGES.flatMap((st) => rules.filter((r) => r.stage === st.id));
+  return [
+    BLOCK_START,
+    '## Session pipeline (managed by Claude Control Panel)',
+    '',
+    'Follow these rules at each stage of every session.',
+    '',
+    ...ordered.map((r) => `- **${title[r.stage]}**: ${r.text} <!-- ccp:${r.stage} -->`),
+    BLOCK_END,
+  ].join('\n');
+}
+
+function validateInstructionOp(op) {
+  if (!op || !['add', 'remove'].includes(op.action)) throw bad('action must be add or remove');
+  if (!STAGE_IDS.has(op.stage)) throw bad('Unknown stage');
+  if (typeof op.text !== 'string' || !op.text.trim()) throw bad('text is required');
+  if (op.text.length > 800 || /[\r\n]|<!--|-->/.test(op.text)) throw bad('One line, up to 800 characters, no HTML comments');
+}
+
+export async function previewInstructionChange(op) {
+  validateInstructionOp(op);
+  const before = await readClaudeMd();
+  const text = op.text.trim();
+  let rules = parseRules(before);
+  if (op.action === 'add') {
+    if (rules.some((r) => r.stage === op.stage && r.text === text)) throw bad('That rule already exists');
+    rules.push({ stage: op.stage, text });
+  } else {
+    const n = rules.length;
+    rules = rules.filter((r) => !(r.stage === op.stage && r.text === text));
+    if (rules.length === n) throw Object.assign(new Error('Rule not found in CLAUDE.md'), { status: 404 });
+  }
+  const a = before.indexOf(BLOCK_START);
+  const b = before.indexOf(BLOCK_END);
+  let after;
+  if (a !== -1 && b > a) {
+    // Replace only the managed block; the rest of the file is untouched.
+    const block = rules.length ? renderBlock(rules) : '';
+    after = before.slice(0, a) + block + before.slice(b + BLOCK_END.length);
+    if (!rules.length) after = after.replace(/\n{3,}$/, '\n\n').replace(/\n+$/, '\n');
+  } else {
+    after = `${before.replace(/\n*$/, before ? '\n\n' : '')}${renderBlock(rules)}\n`;
+  }
+  return { file: CLAUDE_MD, before, after };
+}
+
+export async function applyInstructionChange(op, expectedBefore) {
+  const { before, after } = await previewInstructionChange(op);
+  if (before !== expectedBefore) {
+    throw Object.assign(new Error('CLAUDE.md changed since the preview — review the diff again'), { status: 409 });
+  }
+  const backup = await writeWithBackup(CLAUDE_MD, before, after, 'CLAUDE.md');
+  return { file: CLAUDE_MD, backup };
 }

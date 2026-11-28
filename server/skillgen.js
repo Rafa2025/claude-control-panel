@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { SKILLS_DIR, listSkills } from './skills.js';
-import { runClaude, extractJsonObject } from './advisor.js';
+import { runClaude, extractJsonObject } from './claude.js';
 
 const ALLOWED_MODELS = ['haiku', 'sonnet', 'opus'];
 
-// Like the advisor uses prompt-master, skill generation follows the local
+// Skill generation follows the local
 // skill-builder skill's methodology when it's installed.
 async function skillBuilderExcerpt() {
   try {
@@ -30,7 +30,7 @@ export async function generateSkill(description, rawModel) {
 
   let existingIds = [];
   try {
-    existingIds = (await listSkills()).map((s) => s.id);
+    existingIds = (await listSkills()).map((s) => s.dirName || s.id);
   } catch { /* generation can proceed without the list */ }
 
   const prompt = [

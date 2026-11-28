@@ -15,7 +15,7 @@ export default function ContextCost({ version }) {
   }, [version]);
 
   if (error) return <p className="error-text">⚠ Could not measure: {error}</p>;
-  if (!cost) return <p className="muted setup-empty">Measuring (asks the claude CLI about each plugin)…</p>;
+  if (!cost) return <p className="muted setup-empty">Measuring…</p>;
 
   const max = Math.max(1, ...cost.items.map((i) => i.tokens || 0));
   const nonZero = cost.items.filter((i) => i.tokens !== 0);
@@ -23,8 +23,7 @@ export default function ContextCost({ version }) {
   return (
     <div className="panel glass">
       <p className="cost-total">
-        ~{cost.total.toLocaleString()} tokens
-        <span className="muted"> loaded into every session before your first prompt</span>
+        ~{cost.total.toLocaleString()} <span className="muted">tokens per session</span>
       </p>
       <ul className="cost-list">
         {shown.map((it) => (
@@ -37,13 +36,9 @@ export default function ContextCost({ version }) {
       </ul>
       {cost.items.length > shown.length || showAll ? (
         <button className="btn btn-mini" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? 'Show top items' : `Show all ${cost.items.length} (incl. zero-cost mods/themes)`}
+          {showAll ? 'Show less' : `Show all ${cost.items.length}`}
         </button>
       ) : null}
-      <p className="muted cost-note">
-        Plugins: <span className="mono">claude plugin details</span>. Skills, subagents, commands and CLAUDE.md:
-        estimated at 4 characters per token. MCP tool schemas aren't measured.
-      </p>
     </div>
   );
 }

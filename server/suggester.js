@@ -53,7 +53,7 @@ function sanitize(items) {
 async function buildPrompt(topic) {
   const known = new Set();
   try {
-    for (const s of await listSkills()) known.add(s.id);
+    for (const s of await listSkills()) known.add(s.dirName || s.id);
   } catch { /* scan can still run */ }
   try {
     for (const s of (await getMarketplace()).skills) known.add(s.id);

@@ -11,9 +11,7 @@ memory/
 # local runtime state (regenerated at runtime)
 data/skills-state.json
 data/suggestions.json
-data/advisor-history.json
-data/agent-history.jsonl
-data/last-prompt.md
+data/backups/
 
 # logs
 *.log

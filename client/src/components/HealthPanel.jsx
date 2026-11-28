@@ -16,17 +16,14 @@ export default function HealthPanel({ version }) {
   }, [version]);
 
   if (error) return <p className="error-text">⚠ Checks failed: {error}</p>;
-  if (!checks) return <p className="muted setup-empty">Running checks…</p>;
-  if (checks.length === 0) return <p className="flash-msg">✓ All checks passed.</p>;
+  if (!checks) return <p className="muted setup-empty">Checking…</p>;
+  if (checks.length === 0) return <p className="flash-msg">✓ All good</p>;
   return (
     <ul className="check-list">
       {checks.map((c, i) => (
-        <li key={i} className="check-row glass">
+        <li key={i} className="check-row glass" title={c.fix}>
           <span className={`badge ${LEVEL_CLASS[c.level]}`}>{c.level}</span>
-          <div>
-            <div className="check-msg">{c.message}</div>
-            <div className="muted mono check-fix">{c.fix}</div>
-          </div>
+          <div className="check-msg">{c.message}</div>
         </li>
       ))}
     </ul>

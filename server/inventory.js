@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { CLAUDE_DIR, CLAUDE_JSON } from './paths.js';
 import { listSkills, parseFrontmatter } from './skills.js';
+import { listAppPlugins } from './appPlugins.js';
+import { STAGES, readInstructions } from './config.js';
 
 // Read-only snapshot of the user-level Claude Code setup. Values that can hold
 // secrets (env, MCP env/headers) are reduced to key names before leaving here.
@@ -144,6 +146,21 @@ export async function getInventory() {
     };
     return base.installed ? { ...base, ...(await scanPlugin(id, install.installPath)) } : base;
   }));
+  // Installed through the Claude desktop app: always active, managed by the app.
+  for (const ap of await listAppPlugins()) {
+    plugins.push({
+      id: ap.id,
+      name: ap.name,
+      marketplace: ap.marketplace,
+      enabled: true,
+      installed: true,
+      readOnly: true,
+      source: 'claude-app',
+      version: ap.version,
+      installPath: ap.root,
+      ...(await scanPlugin(ap.id, ap.root)),
+    });
+  }
 
   const activePlugins = plugins.filter((p) => p.enabled && p.installed);
   const hooks = [
@@ -181,7 +198,7 @@ export async function getInventory() {
       },
     },
     claudeMd: claudeMdStat ? { path: claudeMdPath, bytes: claudeMdStat.size } : null,
-    skills: (await listSkills()).filter((s) => s.source === 'personal'),
+    skills: (await listSkills()).filter((s) => s.source === 'personal' || s.source === 'claude.ai'),
     plugins: plugins.map(({ hooks: _h, mcpServers: _m, agents: _a, commands: _c, ...p }) => p),
     marketplaces: Object.entries(known).map(([name, m]) => ({
       name,
@@ -192,5 +209,7 @@ export async function getInventory() {
     mcpServers,
     agents,
     commands,
+    stages: STAGES,
+    instructions: await readInstructions(),
   };
 }

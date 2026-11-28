@@ -9,43 +9,41 @@ digging through `~/.claude` by hand. Runs on localhost for a single user, native
 
 ## Features
 
-### Setup
-- One read-only view of the user-level setup: enabled skills, plugins, mods (desktop-app UI plugins), themes, hooks, MCP servers, subagents, slash commands, marketplaces and key settings.
-- **Session pipeline diagram**: what loads into every session (CLAUDE.md, skills, plugins, mods, MCP, subagents, commands) feeding the lifecycle events in firing order, with each event's hooks attached.
-- **Edit hooks from the diagram**: press **+** on an event to add a hook, or click a `settings.json` hook to remove it. Every change shows the exact `settings.json` diff first, saves a backup to `data/backups/`, and is refused if the file changed since the preview. Plugin-provided hooks are read-only.
-- **Enable/disable plugins and mods** with the toggle on each card — runs `claude plugin enable|disable --scope user`; takes effect in new sessions.
-- Secret-bearing values (env, MCP env/headers) are shown as key names only.
-- **Health checks**: invalid `settings.json`, hook scripts that are missing or not executable, broken skill symlinks, skill folders without `SKILL.md`, plugins enabled but not installed, MCP servers waiting for auth — each with a fix.
-- **Context cost**: the tokens loaded into every session before your first prompt, per item. Plugins use `claude plugin details`; skills, subagents, commands and CLAUDE.md are estimated (4 chars ≈ 1 token).
-- **Hook templates**: the add-hook dialog offers ready-made hooks for that event (desktop notifications, git status at session start, Prettier after edits, prompt log, transcript backup before compaction) that you can edit before saving.
-- **Discover plugins**: search every plugin in your registered marketplaces (most-installed first) and install with `claude plugin install --scope user` after a confirm step. **Pick for me** asks a model (your choice) to choose plugins that fit your setup and recent projects; it only returns plugins that really exist in the catalog.
+Three pages:
 
-### Skills manager
-- Lists every skill in `~/.claude/skills/` (following symlinks) plus references found in `~/CLAUDE.md`, showing name, description, source, and enabled state.
-- **Real enable/disable toggle** — disabling physically moves a skill into `~/.claude/skills-disabled/` so Claude Code actually stops loading it (not just a cosmetic flag). Symlink-safe.
-- **Edit** a skill's `SKILL.md` in-place, with a line-diff confirmation before anything is written to disk.
-- **Create a skill** manually, or **generate one with AI** from a plain-English description — the draft always lands in the editor for review before it's saved.
-- **Delete** a skill behind a type-the-name-to-confirm modal (removes a symlink's link, never its target).
-- Search, per-skill usage badges, and a heuristic "possible conflicts" detector for skills with overlapping trigger descriptions.
+### Pipeline
+- A diagram of the **session pipeline as stages**: what loads at session start (CLAUDE.md, skills, plugins, mods, MCP, subagents, commands) → User prompt → Clarify → Before tools → Permission → Execute → Review loop → Ask the user → Compact & end. Each stage shows the Claude Code events it covers, the hooks on them, and its **rules**; stages with nothing configured are dashed.
+- Everything in the diagram is real config that Claude Code follows:
+  - **Hooks** live in `~/.claude/settings.json`; Claude Code runs them on their events (e.g. a UserPromptSubmit hook's output is added to the prompt; a Stop hook can make Claude review once before finishing).
+  - **Rules** live in a managed section of `~/.claude/CLAUDE.md` (between `<!-- ccp:pipeline -->` markers — the rest of the file is never touched), which Claude Code loads into every session. They cover behaviours that have no event, like clarifying first or asking before installing.
+- **+** on a stage adds a hook (on one of its events) or a rule, with templates — including a clarify reminder and a review loop that blocks stopping at most once. Click a hook or rule to remove it. Every write shows the exact diff, saves a backup to `data/backups/`, and is refused if the file changed since the preview.
+- **AI helper (conversation)**: describe how you work or what you want, and go back and forth with an advisor (a `claude` call per turn) until the pipeline is right. It asks clarifying questions when your goal is vague, proposes a complete plan, and revises it as you push back. It knows the stages. Plans can add/remove hooks, add/remove rules, install plugins/mods, disable plugins and install skills; everything is validated against your real setup and catalogs (the plugin behind your active theme is never offered for disabling). Only the latest plan is actionable, nothing changes until you apply a step (hooks: prefilled editor → diff → Save; installs/disables: confirm click), and the advisor is told which steps you applied. The setup is re-read every turn, so applied changes are real and show up in the diagram and on the Setup page.
+
+### Setup
+Where everything is, in sub-tabs:
+- **Skills** — every skill in `~/.claude/skills/` (following symlinks) plus references found in `~/CLAUDE.md`.
+  - **Real enable/disable** — disabling moves a skill into `~/.claude/skills-disabled/` so Claude Code stops loading it. Symlink-safe.
+  - **Edit** a `SKILL.md` in place behind a diff confirmation; **create** one manually or **generate it with AI**; **delete** behind type-to-confirm (removes a symlink's link, never its target).
+  - Search, usage badges (Skill tool calls in your last 30 days of sessions), and a "possible conflicts" detector.
+- **Plugins & mods** — plugins, mods (desktop-app UI plugins) and themes with an enable/disable toggle (`claude plugin enable|disable --scope user`, applies to new sessions), plus your marketplaces.
+- **Hooks** — every hook by event and where it comes from.
+- **MCP & agents** — MCP servers, subagents and slash commands (user-level and from plugins).
+- **Health & settings** — health checks (invalid `settings.json`, missing or non-executable hook scripts, broken skill symlinks, skill folders without `SKILL.md`, plugins enabled but not installed, MCP servers waiting for auth, each with a fix), the always-on **context cost** per item (plugins via `claude plugin details`, the rest estimated at 4 chars ≈ 1 token), and key settings.
+
+Click any skill, plugin, mod, theme, hook, subagent or command to browse its files read-only (file tree + contents). The server resolves each item to its own folder or script and refuses paths outside it.
+
+Skills and plugins are gathered from everywhere Claude Code loads them: `~/.claude/skills`, skills synced from claude.ai (`~/.claude/skills/synced/`), plugins in `~/.claude/plugins`, and plugins installed through the Claude desktop app. Synced and app-installed items are read-only here — they're managed by claude.ai / the app.
+
+Secret-bearing values (env, MCP env/headers) are shown as key names only.
 
 ### Marketplace
-- Browse and install skills from the [`anthropics/skills`](https://github.com/anthropics/skills) repo, with a confirm-before-download step showing file count and target path.
-- Parallel downloads (won't time out or truncate on large multi-file skills).
-- **Update detection** — installed skills are diffed against the repo by git blob SHA and flagged when an update is available.
-- **AI Scout** — describe a topic and a background `claude` call web-searches for relevant open-source skills; suggestions are individually dismissable.
-
-### AI Advisor
-- Describe what you want to do; a `claude` call (guided by prompt-engineering methodology) recommends relevant local skills and drafts a ready-to-paste Claude Code prompt.
-- Asks clarifying questions when the request is vague, keeps a prompt history you can reload/re-run, and can export the prompt to a file with the shell command to run it.
-
-### Sessions
-- Lists Claude Code sessions active in the last 24 hours, read from the transcripts in `~/.claude/projects/`.
-- Click one to watch its **live activity** — thinking, tool calls, commands run, and results — updated every few seconds (pausable).
+- **Plugins** — search every plugin in your registered marketplaces (most-installed first) and install with `claude plugin install --scope user` after a confirm step. **Pick for me** asks a model (your choice) to choose plugins that fit your setup and recent projects; it only returns plugins that really exist in the catalog.
+- **Skills** — browse and install skills from [`anthropics/skills`](https://github.com/anthropics/skills) with a confirm step, update detection by git blob SHA, and **AI Scout**, which web-searches for open-source skills on a topic.
 
 ### Everywhere
 - Model picker (Haiku / Sonnet / Opus) for every AI-backed action.
-- Session token counter and a health strip (`claude` CLI present / logged in) in the nav.
-- Claude Desktop-inspired theme with a light/dark toggle (remembers your choice, follows the OS preference on first visit): warm ivory or charcoal, terracotta accent, serif headings.
+- Sidebar navigation, with a running count of tokens spent by AI features.
+- Claude Desktop-inspired theme that follows your OS light/dark setting: warm ivory or charcoal, terracotta accent, serif headings.
 
 ## Tech stack
 
@@ -73,6 +71,7 @@ config resolve identically. Runtime state goes to `./data`.
 - Skills that are symlinks to folders outside `~/.claude` only resolve if you add that folder
   as an extra volume (e.g. in a `compose.override.yaml`).
 - On Windows, run compose from WSL2 so `HOME` and the paths behave like Linux.
+- Plugins installed through the **Claude desktop app** (from claude.ai) live in the app's data folder (`~/Library/Application Support/Claude` on macOS). Mount it at the same path and set `CLAUDE_APP_DIR` to include them in the container.
 
 ### Native
 
@@ -102,7 +101,7 @@ with `scripts/install-launcher.sh --uninstall`. The app icon lives at `client/pu
 
 ## Safety & scope
 
-- Filesystem writes are locked to `~/.claude/skills/`, `~/.claude/skills-disabled/`, and the data dir. The Sessions view additionally *reads* (never writes) Claude Code session transcripts under `~/.claude/projects/` — so it will display the content of your local Claude conversations. Since it's a single-user localhost tool, that stays on your machine.
+- Filesystem writes are locked to `~/.claude/skills/`, `~/.claude/skills-disabled/`, and the data dir. Skill usage counts and the AI pick's project names are read (never written) from Claude Code transcripts under `~/.claude/projects/`; only counts and folder names are used.
 - No skill file is ever changed without an explicit in-UI confirmation (diff, install-confirm, or type-to-confirm).
 - The API rejects requests whose `Host` isn't localhost and writes whose `Origin` isn't a localhost page, so other websites can't reach it (including via DNS rebinding).
 
@@ -114,22 +113,21 @@ server/
   skills.js       scan / toggle / edit / create / delete skills
   marketplace.js  anthropics/skills catalog + install + update detection
   skillgen.js     AI skill generation
-  advisor.js      AI Advisor (headless claude)
+  claude.js       headless `claude -p` calls (skill generation, plugin AI pick)
   suggester.js    AI Scout (headless claude + web search)
   inventory.js    read-only snapshot of the user-level Claude Code setup
-  sessions.js     session list, live activity feed, skill usage (from transcripts)
-  health.js       claude CLI / login health
+  transcripts.js  skill usage and recent projects (from session transcripts)
   config.js       plugin toggles (via claude CLI), hook add/remove with diff + backup
   checks.js       setup health checks
+  files.js        read-only file browsing per setup item
   cost.js         always-on context token cost
   recommend.js    hook templates, plugin search / AI pick / install
   paths.js        ~/.claude and DATA_DIR locations
-  history.js      advisor prompt history
   usage.js        session token accounting
 client/
-  src/views/      SetupView, SkillsManager, Marketplace, AdvisorView, SessionsView
-  src/components/ PipelineDiagram, HookEditor, HealthPanel, ContextCost,
-                  PluginDiscovery, DiffView, ModelSelect
+  src/views/      PipelineView, SetupView, MarketplaceView, SkillsManager, SkillsMarketplace
+  src/components/ PipelineDiagram, HookEditor, FileViewer, HealthPanel, ContextCost,
+                  PluginDiscovery, SubTabs, DiffView, ModelSelect
   src/styles.css  Claude Desktop-inspired theme
 ```
 

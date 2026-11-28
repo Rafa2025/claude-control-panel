@@ -11,19 +11,17 @@ import {
   deleteSkill,
 } from './skills.js';
 import { generateSkill } from './skillgen.js';
-import { listSessions, getSessionActivity, getSkillUsage } from './sessions.js';
+import { recentProjects, getSkillUsage } from './transcripts.js';
 import { getInventory } from './inventory.js';
-import { setPluginEnabled, previewHookChange, applyHookChange } from './config.js';
+import { setPluginEnabled, previewHookChange, applyHookChange, previewInstructionChange, applyInstructionChange } from './config.js';
 import { PROJECT_ROOT } from './paths.js';
 import { runChecks } from './checks.js';
+import { listItemFiles, readItemFile } from './files.js';
 import { getContextCost } from './cost.js';
-import { HOOK_TEMPLATES, searchPlugins, aiPick, installPlugin } from './recommend.js';
-import { getMarketplace, installSkill } from './marketplace.js';
+import { HOOK_TEMPLATES, INSTRUCTION_TEMPLATES, searchPlugins, aiPick, installPlugin, pluginDetail, assistPipeline } from './recommend.js';
+import { getMarketplace, installSkill, getSkillDoc } from './marketplace.js';
 import { startScan, getSuggestions, dismissSuggestion } from './suggester.js';
-import { analyze, finalize, exportPrompt } from './advisor.js';
-import { appendEntry, listEntries, deleteEntry } from './history.js';
 import { getUsage } from './usage.js';
-import { getHealth } from './health.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4310;
@@ -91,54 +89,17 @@ app.get('/api/marketplace', wrap(async (_req, res) => {
   res.json(await getMarketplace());
 }));
 
+app.get('/api/marketplace/:id/doc', wrap(async (req, res) => {
+  res.json(await getSkillDoc(req.params.id));
+}));
+
 app.post('/api/marketplace/:id/install', wrap(async (req, res) => {
   res.json(await installSkill(req.params.id, { update: Boolean(req.body?.update) }));
-}));
-
-// --- AI Advisor ---
-app.post('/api/advisor/analyze', wrap(async (req, res) => {
-  const result = await analyze(req.body?.request, req.body?.model);
-  if (!result.needsClarification && result.draftPrompt) {
-    result.historyEntry = await appendEntry({
-      request: req.body.request,
-      recommendedSkills: result.recommendedSkills,
-      draftPrompt: result.draftPrompt,
-    });
-  }
-  res.json(result);
-}));
-
-app.post('/api/advisor/finalize', wrap(async (req, res) => {
-  const result = await finalize(req.body?.request, req.body?.answers, req.body?.model);
-  if (result.draftPrompt) {
-    result.historyEntry = await appendEntry({
-      request: req.body.request,
-      recommendedSkills: result.recommendedSkills,
-      draftPrompt: result.draftPrompt,
-    });
-  }
-  res.json(result);
-}));
-
-app.post('/api/advisor/export', wrap(async (req, res) => {
-  res.json(await exportPrompt(req.body?.draftPrompt));
-}));
-
-app.get('/api/advisor/history', wrap(async (_req, res) => {
-  res.json({ entries: await listEntries() });
-}));
-
-app.delete('/api/advisor/history/:id', wrap(async (req, res) => {
-  res.json(await deleteEntry(req.params.id));
 }));
 
 // --- session meta ---
 app.get('/api/usage', wrap(async (_req, res) => {
   res.json(getUsage());
-}));
-
-app.get('/api/health', wrap(async (_req, res) => {
-  res.json(await getHealth());
 }));
 
 app.get('/api/suggestions', wrap(async (_req, res) => {
@@ -157,6 +118,14 @@ app.get('/api/inventory', wrap(async (_req, res) => {
   res.json(await getInventory());
 }));
 
+app.get('/api/files', wrap(async (req, res) => {
+  res.json(await listItemFiles(req.query.kind, req.query.id));
+}));
+
+app.get('/api/files/content', wrap(async (req, res) => {
+  res.json(await readItemFile(req.query.kind, req.query.id, req.query.path));
+}));
+
 app.get('/api/checks', wrap(async (_req, res) => {
   res.json({ checks: await runChecks(await getInventory()) });
 }));
@@ -166,18 +135,34 @@ app.get('/api/cost', wrap(async (_req, res) => {
 }));
 
 app.get('/api/hook-templates', (_req, res) => {
-  res.json({ templates: HOOK_TEMPLATES });
+  res.json({ templates: HOOK_TEMPLATES, instructionTemplates: INSTRUCTION_TEMPLATES });
 });
+
+app.post('/api/instructions/preview', wrap(async (req, res) => {
+  res.json(await previewInstructionChange(req.body?.op));
+}));
+
+app.post('/api/instructions/apply', wrap(async (req, res) => {
+  res.json(await applyInstructionChange(req.body?.op, req.body?.before));
+}));
 
 app.get('/api/plugins/available', wrap(async (req, res) => {
   const inv = await getInventory();
-  res.json(await searchPlugins(req.query.q, inv.plugins.map((p) => p.id)));
+  res.json(await searchPlugins(req.query.q, inv.plugins.flatMap((p) => [p.id, p.name])));
+}));
+
+app.post('/api/pipeline/assist', wrap(async (req, res) => {
+  const [inv, market] = await Promise.all([getInventory(), getMarketplace()]);
+  res.json(await assistPipeline(inv, market.skills || [], req.body?.messages, req.body?.model));
+}));
+
+app.get('/api/plugins/detail', wrap(async (req, res) => {
+  res.json(await pluginDetail(req.query.id));
 }));
 
 app.post('/api/plugins/ai-pick', wrap(async (req, res) => {
   const inv = await getInventory();
-  const projects = [...new Set((await listSessions()).map((s) => s.project).filter(Boolean))];
-  res.json({ picks: await aiPick(inv, projects, req.body?.model) });
+  res.json({ picks: await aiPick(inv, await recentProjects(), req.body?.model) });
 }));
 
 app.post('/api/plugins/:id/install', wrap(async (req, res) => {
@@ -194,14 +179,6 @@ app.post('/api/hooks/preview', wrap(async (req, res) => {
 
 app.post('/api/hooks/apply', wrap(async (req, res) => {
   res.json(await applyHookChange(req.body?.op, req.body?.before));
-}));
-
-app.get('/api/sessions', wrap(async (_req, res) => {
-  res.json({ sessions: await listSessions() });
-}));
-
-app.get('/api/sessions/:id/activity', wrap(async (req, res) => {
-  res.json(await getSessionActivity(req.params.id));
 }));
 
 // Body-parser errors (malformed JSON) would otherwise get Express's HTML stack-trace page.

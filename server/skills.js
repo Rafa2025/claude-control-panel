@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { CLAUDE_DIR, DATA_DIR } from './paths.js';
+import { listAppPlugins } from './appPlugins.js';
 
 const HOME = os.homedir();
 export const SKILLS_DIR = path.join(CLAUDE_DIR, 'skills');
@@ -91,6 +92,7 @@ async function scanSkillsDir(baseDir, { disabled = false } = {}) {
   }
   const skills = [];
   for (const dir of dirs.sort()) {
+    if (dir === SYNCED_DIRNAME) continue; // container of claude.ai-synced skills, not a skill
     const file = await findSkillFile(path.join(baseDir, dir));
     if (!file) continue;
     let fm = {}, desc = '';
@@ -112,6 +114,91 @@ async function scanSkillsDir(baseDir, { disabled = false } = {}) {
     });
   }
   return skills;
+}
+
+// Skills synced from the user's claude.ai account live one level deeper, in
+// ~/.claude/skills/synced/<bucket>/<skill>/SKILL.md. Claude Code loads them,
+// but the sync owns them, so the panel lists them read-only.
+export const SYNCED_DIRNAME = 'synced';
+export const SYNCED_DIR = path.join(SKILLS_DIR, SYNCED_DIRNAME);
+
+async function skillEntry(dir, extra) {
+  let file = null;
+  try {
+    const entries = await fs.readdir(dir);
+    if (entries.includes('SKILL.md')) file = path.join(dir, 'SKILL.md');
+  } catch {
+    return null;
+  }
+  if (!file) return null;
+  let fm = {}, desc = '';
+  try {
+    const content = await fs.readFile(file, 'utf8');
+    fm = parseFrontmatter(content);
+    desc = fm.description || firstParagraph(content);
+  } catch { /* list it by folder name */ }
+  return { name: fm.name || path.basename(dir), description: desc || '(no description)', file, editable: false, ...extra };
+}
+
+async function subdirs(dir) {
+  try {
+    return (await fs.readdir(dir, { withFileTypes: true }))
+      .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.'))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+async function scanSynced() {
+  const out = [];
+  for (const bucket of await subdirs(SYNCED_DIR)) {
+    for (const name of await subdirs(path.join(SYNCED_DIR, bucket))) {
+      const s = await skillEntry(path.join(SYNCED_DIR, bucket, name), {
+        id: `synced:${name}`,
+        dirName: name,
+        source: 'claude.ai',
+      });
+      if (s) out.push(s);
+    }
+  }
+  return out;
+}
+
+// Skills shipped by installed plugins: <installPath>/skills/<skill>/SKILL.md.
+// Enabled with their plugin; managed from the plugin, so read-only here.
+async function scanPluginSkills() {
+  let installed = {}, enabledMap = {};
+  try {
+    installed = JSON.parse(await fs.readFile(path.join(CLAUDE_DIR, 'plugins', 'installed_plugins.json'), 'utf8')).plugins || {};
+  } catch { /* no plugins */ }
+  try {
+    enabledMap = JSON.parse(await fs.readFile(path.join(CLAUDE_DIR, 'settings.json'), 'utf8')).enabledPlugins || {};
+  } catch { /* no settings */ }
+  const roots = Object.entries(installed)
+    .map(([pluginId, installs]) => ({
+      pluginId,
+      root: (installs.find((i) => i.scope === 'user') || installs[0])?.installPath,
+      disabled: enabledMap[pluginId] !== true,
+    }))
+    .filter((r) => r.root);
+  // Plugins installed through the Claude desktop app are always active.
+  for (const ap of await listAppPlugins()) roots.push({ pluginId: ap.id, root: ap.root, disabled: false });
+
+  const out = [];
+  for (const { pluginId, root, disabled } of roots) {
+    for (const name of await subdirs(path.join(root, 'skills'))) {
+      const s = await skillEntry(path.join(root, 'skills', name), {
+        id: `plugin:${pluginId}:${name}`,
+        dirName: name,
+        source: `plugin:${pluginId}`,
+        disabled,
+      });
+      if (s) out.push(s);
+    }
+  }
+  return out;
 }
 
 // Best-effort: pull /slash-command style skill references out of a CLAUDE.md.
@@ -146,9 +233,10 @@ export async function listSkills() {
   const enabledSkills = await scanSkillsDir(SKILLS_DIR, { disabled: false });
   const disabledSkills = await scanSkillsDir(DISABLED_DIR, { disabled: true });
   const dirSkills = [...enabledSkills, ...disabledSkills].sort((a, b) => a.id.localeCompare(b.id));
-  const knownIds = new Set(dirSkills.map((s) => s.id));
+  const [synced, pluginSkills] = await Promise.all([scanSynced(), scanPluginSkills()]);
+  const knownIds = new Set([...dirSkills.map((s) => s.id), ...synced.map((s) => s.dirName), ...pluginSkills.map((s) => s.dirName)]);
   const mdSkills = await scanClaudeMd(HOME_CLAUDE_MD, 'project', knownIds);
-  return [...dirSkills, ...mdSkills].map((s) => ({
+  return [...dirSkills, ...synced, ...pluginSkills, ...mdSkills].map((s) => ({
     ...s,
     // Location is truth: a skill under skills-disabled/ is disabled. For
     // claude.md refs (no dir), fall back to the cosmetic state file.
@@ -235,7 +323,7 @@ const CONFLICT_THRESHOLD = 0.22;
 const CONFLICT_MIN_SHARED = 4;
 
 export async function findConflicts() {
-  const skills = (await listSkills()).filter((s) => s.source === 'personal');
+  const skills = (await listSkills()).filter((s) => s.file);
   const tokenized = skills.map((s) => ({ id: s.id, name: s.name, tokens: descriptionTokens(s.description) }));
   const conflicts = [];
   for (let i = 0; i < tokenized.length; i++) {

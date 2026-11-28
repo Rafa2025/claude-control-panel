@@ -1,4 +1,4 @@
-// In-memory token accounting for headless `claude -p` calls (AI Scout + AI Advisor).
+// In-memory token accounting for headless `claude -p` calls (AI Scout, skill generation, plugin AI pick).
 // Lives for the server process lifetime only — resets on restart by design.
 const totals = { inputTokens: 0, outputTokens: 0, callCount: 0 };
 

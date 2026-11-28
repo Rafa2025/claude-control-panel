@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import { api } from '../api.js';
 import ModelSelect from './ModelSelect.jsx';
+import MarketDetail from './MarketDetail.jsx';
 
-function Card({ p, onInstalled }) {
+// Two-step install (Install → Confirm), shared by the card and the detail panel.
+function InstallButton({ p, onInstalled }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -21,37 +24,73 @@ function Card({ p, onInstalled }) {
   };
 
   return (
-    <div className="skill-card glass on">
+    <>
+      {confirming ? (
+        <button
+          className="btn btn-mini btn-danger"
+          disabled={busy}
+          onClick={install}
+          onMouseLeave={() => !busy && setConfirming(false)}
+          title={`claude plugin install ${p.id} --scope user`}
+        >
+          {busy ? 'Installing…' : 'Confirm'}
+        </button>
+      ) : (
+        <button className="btn btn-mini btn-primary" onClick={() => setConfirming(true)}>Install</button>
+      )}
+      {error && <span className="error-text install-error" title={error}>⚠ Failed</span>}
+    </>
+  );
+}
+
+function sourceUrl(p) {
+  return p.source ? p.source.replace(/\.git$/, '') : null;
+}
+
+function Card({ p, onInstalled, onOpen }) {
+  return (
+    <div className="skill-card glass on clickable" onClick={() => onOpen(p)}>
       <div className="skill-top">
         <span className="skill-name">{p.name}</span>
-        <span className="badge">{p.marketplace}</span>
+        <div className="card-actions card-actions-visible" onClick={(e) => e.stopPropagation()}>
+          <InstallButton p={p} onInstalled={onInstalled} />
+        </div>
       </div>
-      {p.reason && <p className="skill-desc pick-reason">✦ {p.reason}</p>}
-      <p className="skill-desc">{p.description}</p>
-      <div className="skill-meta">
-        {p.installCount > 0 && <span className="muted mono">{p.installCount.toLocaleString()} installs</span>}
-        {p.source && (
-          <a className="source-link" href={p.source.replace(/\.git$/, '')} target="_blank" rel="noreferrer">source</a>
-        )}
-        {confirming ? (
-          <>
-            <button className="btn btn-mini btn-danger" disabled={busy} onClick={install}>
-              {busy ? 'Installing…' : 'Confirm install'}
-            </button>
-            <button className="btn btn-mini" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
-          </>
-        ) : (
-          <button className="btn btn-mini btn-primary" onClick={() => setConfirming(true)}>Install</button>
-        )}
-      </div>
-      {confirming && !busy && (
-        <p className="muted install-desc">
-          Runs <span className="mono">claude plugin install {p.id} --scope user</span>. Plugins can add hooks
-          and MCP servers that run code on your machine — check the source first.
-        </p>
-      )}
-      {error && <p className="error-text">⚠ {error}</p>}
+      <p className={`skill-desc ${p.reason ? 'pick-reason' : ''}`}>{p.reason || p.description}</p>
     </div>
+  );
+}
+
+function PluginDetail({ p, onClose, onInstalled }) {
+  const [detail, setDetail] = useState(null);
+  useEffect(() => {
+    api.pluginDetail(p.id).then(setDetail).catch(() => setDetail({}));
+  }, [p.id]);
+
+  const d = { ...p, ...(detail || {}) };
+  const chips = [
+    d.marketplace,
+    d.category,
+    d.author && `by ${d.author}`,
+    d.version && `v${d.version}`,
+    d.installCount > 0 && `${d.installCount.toLocaleString()} installs`,
+    d.alwaysOnTokens != null && `~${d.alwaysOnTokens.toLocaleString()} tokens/session`,
+    ...(d.components || []).map((c) => `${c.count} ${c.kind.toLowerCase()}`),
+  ];
+  const links = [
+    sourceUrl(d) && { label: 'Source', href: sourceUrl(d) },
+    d.homepage && d.homepage !== sourceUrl(d) && { label: 'Homepage', href: d.homepage },
+  ].filter(Boolean);
+  return (
+    <MarketDetail
+      title={d.name}
+      chips={chips}
+      description={d.reason ? `${d.description}\n\n✦ ${d.reason}` : d.description}
+      links={links}
+      doc={detail ? detail.readme || null : undefined}
+      actions={<InstallButton p={p} onInstalled={(x) => { onClose(); onInstalled(x); }} />}
+      onClose={onClose}
+    />
   );
 }
 
@@ -63,6 +102,7 @@ export default function PluginDiscovery({ onInstalled }) {
   const [model, setModel] = useState('haiku');
   const [picks, setPicks] = useState(null);
   const [picking, setPicking] = useState(false);
+  const [open, setOpen] = useState(null);
 
   const search = async (q) => {
     setLoading(true);
@@ -104,44 +144,48 @@ export default function PluginDiscovery({ onInstalled }) {
           <input
             className="search-input"
             type="search"
-            placeholder="Search plugins in your marketplaces — e.g. swift, testing, git"
+            placeholder="Search plugins…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </form>
         <ModelSelect value={model} onChange={setModel} disabled={picking} />
-        <button className="btn btn-primary" disabled={picking} onClick={pick}>
+        <button
+          className="btn btn-primary"
+          disabled={picking}
+          onClick={pick}
+          title="Sends your setup and recent project names to the selected model"
+        >
           {picking ? 'Picking…' : '✦ Pick for me'}
         </button>
       </div>
-      <p className="muted setup-empty">
-        “Pick for me” sends your setup summary and recent project names to the selected model and
-        asks it to choose from the plugins below.
-      </p>
       {error && <p className="error-text">⚠ {error}</p>}
 
       {picks && (
         <>
           <h4 className="discover-sub">Picked for you</h4>
-          {picks.length === 0 ? <p className="muted">No confident picks.</p> : (
-            <div className="skills-grid">{picks.map((p) => <Card key={p.id} p={p} onInstalled={installed} />)}</div>
+          {picks.length === 0 ? <p className="muted">None</p> : (
+            <div className="skills-grid">{picks.map((p) => <Card key={p.id} p={p} onInstalled={installed} onOpen={setOpen} />)}</div>
           )}
         </>
       )}
 
       <h4 className="discover-sub">
-        {query ? `Matches for “${query}”` : 'Most installed'}
-        {result && <span className="muted"> · {result.total.toLocaleString()} available</span>}
+        {query ? 'Results' : 'Most installed'}{' '}
+        {result && <span className="count-chip">{result.total.toLocaleString()}</span>}
       </h4>
       {loading && !result ? (
-        <p className="muted">Loading the plugin catalog…</p>
+        <p className="muted">Loading…</p>
       ) : result?.plugins.length === 0 ? (
-        <p className="muted">No plugins match.</p>
+        <p className="muted">No results</p>
       ) : (
         <div className="skills-grid">
-          {result?.plugins.map((p) => <Card key={p.id} p={p} onInstalled={installed} />)}
+          {result?.plugins.map((p) => <Card key={p.id} p={p} onInstalled={installed} onOpen={setOpen} />)}
         </div>
       )}
+      <AnimatePresence>
+        {open && <PluginDetail p={open} onClose={() => setOpen(null)} onInstalled={installed} />}
+      </AnimatePresence>
     </div>
   );
 }

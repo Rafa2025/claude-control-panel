@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api } from '../api.js';
 import ModelSelect from '../components/ModelSelect.jsx';
+import Icon from '../components/Icon.jsx';
+import MarketDetail from '../components/MarketDetail.jsx';
 
 function InstallConfirm({ skill, isUpdate, onClose, onInstalled }) {
   const [busy, setBusy] = useState(false);
@@ -37,18 +39,14 @@ function InstallConfirm({ skill, isUpdate, onClose, onInstalled }) {
           <span className="muted mono">{skill.url}</span>
         </div>
         <p className="confirm-warning">
-          ⚠ This downloads {skill.files} file{skill.files === 1 ? '' : 's'} from{' '}
-          <span className="mono">{skill.repo}</span> into{' '}
-          <span className="mono">~/.claude/skills/{skill.id}/</span>
-          {isUpdate ? ', OVERWRITING your installed copy (local edits will be lost)' : ''}. Review
-          the source on GitHub before installing third-party content.
+          {skill.files} file{skill.files === 1 ? '' : 's'} → <span className="mono">~/.claude/skills/{skill.id}/</span>
+          {isUpdate ? ' (replaces your copy)' : ''}
         </p>
-        <p className="install-desc">{skill.description}</p>
         {error && <p className="error-text">⚠ {error}</p>}
         <div className="editor-actions">
           <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
           <button className="btn btn-primary" onClick={install} disabled={busy}>
-            {busy ? 'Downloading…' : isUpdate ? 'Confirm update' : 'Confirm install'}
+            {busy ? 'Downloading…' : isUpdate ? 'Update' : 'Install'}
           </button>
         </div>
       </motion.div>
@@ -114,18 +112,13 @@ function AiScout({ active = true }) {
           AI Scout
           {running && <span className="scout-spinner" />}
         </h3>
-        <span className="muted scout-note">
-          Uses your Claude Code + web search — each scan spends quota.
-          {data?.scannedAt &&
-            ` Last scan${data.topic ? ` (“${data.topic}”)` : ''}${data.model ? ` on ${data.model}` : ''}: ${new Date(data.scannedAt).toLocaleString()}.`}
-        </span>
         <ModelSelect value={model} onChange={setModel} disabled={running} />
         <div className="search-box scout-topic">
           <span className="search-icon">◎</span>
           <input
             className="search-input"
             type="text"
-            placeholder="Topic — e.g. pdf, testing, git…"
+            placeholder="Topic"
             value={topic}
             maxLength={60}
             onChange={(e) => setTopic(e.target.value)}
@@ -134,12 +127,16 @@ function AiScout({ active = true }) {
             spellCheck={false}
           />
         </div>
-        <button className="btn btn-primary" onClick={scan} disabled={running}>
-          {running
-            ? `Scanning${data?.topic ? ` “${data.topic}”` : ''}…`
-            : topic.trim()
-              ? `Scan “${topic.trim()}”`
-              : 'Scan for new skills'}
+        <button
+          className="btn btn-primary"
+          onClick={scan}
+          disabled={running}
+          title={[
+            'Web-searches with your Claude Code (spends quota)',
+            data?.scannedAt && `Last scan${data.topic ? ` “${data.topic}”` : ''}: ${new Date(data.scannedAt).toLocaleString()}`,
+          ].filter(Boolean).join('\n')}
+        >
+          {running ? 'Scanning…' : 'Scan'}
         </button>
       </div>
       {error && <p className="error-text">⚠ {error}</p>}
@@ -156,33 +153,47 @@ function AiScout({ active = true }) {
               exit={{ opacity: 0, scale: 0.9 }}
               transition={{ delay: i * 0.05 }}
             >
-              <button className="scout-dismiss" title="Dismiss this suggestion" onClick={() => dismiss(s.url)}>
+              <button className="scout-dismiss" title="Dismiss" onClick={() => dismiss(s.url)}>
                 ✕
               </button>
-              <span className="skill-name">{s.name}</span>
-              <p className="skill-desc">{s.description}</p>
-              {s.reason && <p className="scout-reason">◈ {s.reason}</p>}
-              <a className="btn btn-mini source-link" href={s.url} target="_blank" rel="noreferrer">
-                View source
+              <a className="skill-name scout-link" href={s.url} target="_blank" rel="noreferrer" title={s.reason}>
+                {s.name} <Icon name="external" size={12} />
               </a>
+              <p className="skill-desc">{s.description}</p>
             </motion.div>
           ))}
           </AnimatePresence>
         </div>
       )}
-      {data && !running && !data.suggestions?.length && !data.error && (
-        <p className="muted">No suggestions yet — run a scan to let the scout hunt for skills.</p>
-      )}
     </div>
   );
 }
 
-export default function Marketplace({ active = true }) {
+function SkillDetail({ s, repo, onClose, action }) {
+  const [doc, setDoc] = useState(undefined);
+  useEffect(() => {
+    api.skillDoc(s.id).then((r) => setDoc(r.doc)).catch(() => setDoc(null));
+  }, [s.id]);
+  return (
+    <MarketDetail
+      title={s.name}
+      chips={[repo, `${s.files} file${s.files === 1 ? '' : 's'}`, s.installed && (s.updateAvailable ? 'update available' : 'installed')]}
+      description={s.description}
+      links={[{ label: 'Source', href: s.url }]}
+      doc={doc}
+      actions={action}
+      onClose={onClose}
+    />
+  );
+}
+
+export default function SkillsMarketplace({ active = true }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
   const [installing, setInstalling] = useState(null);
   const [flash, setFlash] = useState(null);
+  const [open, setOpen] = useState(null);
 
   const load = () => {
     api.marketplace()
@@ -192,16 +203,12 @@ export default function Marketplace({ active = true }) {
   useEffect(load, []);
 
   if (error && !data) return <div className="panel glass error-text">⚠ {error}</div>;
-  if (!data) return <div className="panel glass muted">Contacting skill registry…</div>;
+  if (!data) return <div className="panel glass muted">Loading…</div>;
 
   if (!data.available) {
     return (
       <div className="panel glass offline-panel">
-        <p className="error-text">◌ marketplace offline</p>
-        <p className="muted">
-          Could not reach the skill registry ({data.error}). Check your connection — the
-          catalog will load next time you open this tab.
-        </p>
+        <p className="error-text" title={data.error}>◌ Offline</p>
       </div>
     );
   }
@@ -213,22 +220,26 @@ export default function Marketplace({ active = true }) {
       )
     : data.skills;
 
+  const installAction = (s) =>
+    s.installed && s.updateAvailable ? (
+      <button className="btn btn-mini btn-update" onClick={() => setInstalling({ ...s, isUpdate: true })}>Update</button>
+    ) : s.installed ? (
+      <span className="badge badge-active" title={s.synced ? 'Synced from claude.ai' : undefined}>
+        {s.synced ? 'Synced' : 'Installed'}
+      </span>
+    ) : (
+      <button className="btn btn-mini btn-primary" onClick={() => setInstalling(s)}>Install</button>
+    );
+
   return (
     <div className="skills-view">
       <div className="view-head">
-        <h2 className="view-title">
-          Marketplace{' '}
-          <span className="count-chip">
-            {q ? `${visible.length}/${data.skills.length}` : data.skills.length}
-          </span>
-        </h2>
-        <span className="badge badge-personal mono">source: {data.repo}</span>
         <div className="search-box">
           <span className="search-icon">⌕</span>
           <input
             className="search-input"
             type="search"
-            placeholder="Search registry…"
+            placeholder={`Search ${data.skills.length} skills…`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             spellCheck={false}
@@ -238,43 +249,37 @@ export default function Marketplace({ active = true }) {
       </div>
       <AiScout active={active} />
       {visible.length === 0 && (
-        <div className="panel glass muted">No marketplace skills match “{query}”.</div>
+        <div className="panel glass muted">No results</div>
       )}
       <div className="skills-grid">
         {visible.map((s) => (
           <motion.div
             key={s.id}
-            className="skill-card glass on"
+            className="skill-card glass on clickable"
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
+            onClick={() => setOpen(s)}
           >
             <div className="skill-top">
               <span className="skill-name">{s.name}</span>
-              {s.installed && s.updateAvailable ? (
-                <button
-                  className="btn btn-mini btn-update"
-                  onClick={() => setInstalling({ ...s, isUpdate: true })}
-                >
-                  Update available
-                </button>
-              ) : s.installed ? (
-                <span className="badge badge-active">Installed</span>
-              ) : (
-                <button className="btn btn-mini btn-primary" onClick={() => setInstalling(s)}>
-                  Install
-                </button>
-              )}
+              <div className="card-actions card-actions-visible" onClick={(e) => e.stopPropagation()}>
+                {installAction(s)}
+              </div>
             </div>
             <p className="skill-desc">{s.description}</p>
-            <div className="skill-meta">
-              <span className="badge badge-project">{s.files} files</span>
-              <a className="btn btn-mini source-link" href={s.url} target="_blank" rel="noreferrer">
-                Source
-              </a>
-            </div>
           </motion.div>
         ))}
       </div>
+      <AnimatePresence>
+        {open && (
+          <SkillDetail
+            s={open}
+            repo={data.repo}
+            onClose={() => setOpen(null)}
+            action={<span onClick={() => setOpen(null)}>{installAction(open)}</span>}
+          />
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {installing && (
           <InstallConfirm
