@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import HealthPanel from '../components/HealthPanel.jsx';
 import ContextCost from '../components/ContextCost.jsx';
+import HistoryPanel from '../components/HistoryPanel.jsx';
 
 function Section({ title, children }) {
   return (
@@ -39,6 +40,9 @@ export default function HealthView({ active = true }) {
       </Section>
       <Section title="Context cost">
         <ContextCost version={version} />
+      </Section>
+      <Section title="History">
+        <HistoryPanel version={version} />
       </Section>
       <Section title="Settings">
         {error && !inv ? (

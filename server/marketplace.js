@@ -174,6 +174,10 @@ export async function installSkill(id, { update = false } = {}) {
   if (!update && (await isInstalled(id))) {
     throw Object.assign(new Error('Skill already installed'), { status: 409 });
   }
+  // A personal copy would shadow the claude.ai-synced one, and the sync owns it.
+  if (!(await isInstalled(id)) && (await isSynced(id))) {
+    throw Object.assign(new Error('Skill is synced from claude.ai — manage it there'), { status: 409 });
+  }
 
   const destRoot = path.join(SKILLS_DIR, id);
   const targets = [];

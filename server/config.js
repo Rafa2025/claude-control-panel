@@ -163,7 +163,6 @@ export async function readInstructions() {
 }
 
 function renderBlock(rules) {
-  const title = Object.fromEntries(STAGES.map((st) => [st.id, st.title]));
   const ordered = STAGES.flatMap((st) => rules.filter((r) => r.stage === st.id));
   return [
     BLOCK_START,
@@ -171,7 +170,7 @@ function renderBlock(rules) {
     '',
     'Follow these rules at each stage of every session.',
     '',
-    ...ordered.map((r) => `- **${title[r.stage]}**: ${r.text} <!-- ccp:${r.stage} -->`),
+    ...ordered.map((r) => ruleLine(r.stage, r.text)),
     BLOCK_END,
   ].join('\n');
 }
@@ -183,29 +182,55 @@ function validateInstructionOp(op) {
   if (op.text.length > 800 || /[\r\n]|<!--|-->/.test(op.text)) throw bad('One line, up to 800 characters, no HTML comments');
 }
 
+const ruleLine = (stage, text) => `- **${STAGES.find((st) => st.id === stage).title}**: ${text} <!-- ccp:${stage} -->`;
+const STAGE_ORDER = Object.fromEntries(STAGES.map((st, i) => [st.id, i]));
+
+// Edit the managed block line by line, so anything the user wrote inside it by
+// hand (notes, reworded headings, extra lines) survives.
+function editBlock(block, op, text) {
+  const lines = block.split('\n');
+  const stageOf = (line) => {
+    const m = RULE_RE.exec(line.trim());
+    return m && STAGE_IDS.has(m[2]) ? { stage: m[2], text: m[1] } : null;
+  };
+  if (op.action === 'remove') {
+    const idx = lines.findIndex((l) => { const r = stageOf(l); return r && r.stage === op.stage && r.text === text; });
+    lines.splice(idx, 1);
+    return lines.join('\n');
+  }
+  // Insert after the last rule of the same or an earlier stage; else before the
+  // first rule; else just before the end marker.
+  let at = -1;
+  lines.forEach((l, i) => { const r = stageOf(l); if (r && STAGE_ORDER[r.stage] <= STAGE_ORDER[op.stage]) at = i + 1; });
+  if (at === -1) at = lines.findIndex((l) => stageOf(l));
+  if (at === -1) at = lines.length - 1;
+  lines.splice(at, 0, ruleLine(op.stage, text));
+  return lines.join('\n');
+}
+
 export async function previewInstructionChange(op) {
   validateInstructionOp(op);
   const before = await readClaudeMd();
   const text = op.text.trim();
-  let rules = parseRules(before);
-  if (op.action === 'add') {
-    if (rules.some((r) => r.stage === op.stage && r.text === text)) throw bad('That rule already exists');
-    rules.push({ stage: op.stage, text });
-  } else {
-    const n = rules.length;
-    rules = rules.filter((r) => !(r.stage === op.stage && r.text === text));
-    if (rules.length === n) throw Object.assign(new Error('Rule not found in CLAUDE.md'), { status: 404 });
-  }
+  const rules = parseRules(before);
+  const exists = rules.some((r) => r.stage === op.stage && r.text === text);
+  if (op.action === 'add' && exists) throw bad('That rule already exists');
+  if (op.action === 'remove' && !exists) throw Object.assign(new Error('Rule not found in CLAUDE.md'), { status: 404 });
+
   const a = before.indexOf(BLOCK_START);
   const b = before.indexOf(BLOCK_END);
   let after;
   if (a !== -1 && b > a) {
     // Replace only the managed block; the rest of the file is untouched.
-    const block = rules.length ? renderBlock(rules) : '';
-    after = before.slice(0, a) + block + before.slice(b + BLOCK_END.length);
-    if (!rules.length) after = after.replace(/\n{3,}$/, '\n\n').replace(/\n+$/, '\n');
+    const block = before.slice(a, b + BLOCK_END.length);
+    const remaining = rules.length + (op.action === 'add' ? 1 : -1);
+    const edited = editBlock(block, op, text);
+    // Last rule removed and nothing hand-written left: drop the whole block.
+    const untouched = renderBlock([]);
+    after = before.slice(0, a) + (remaining || edited !== untouched ? edited : '') + before.slice(b + BLOCK_END.length);
+    if (!remaining && edited === untouched) after = after.replace(/\n{3,}$/, '\n\n').replace(/\n+$/, '\n');
   } else {
-    after = `${before.replace(/\n*$/, before ? '\n\n' : '')}${renderBlock(rules)}\n`;
+    after = `${before.replace(/\n*$/, before ? '\n\n' : '')}${renderBlock([{ stage: op.stage, text }])}\n`;
   }
   return { file: CLAUDE_MD, before, after };
 }
@@ -217,4 +242,47 @@ export async function applyInstructionChange(op, expectedBefore) {
   }
   const backup = await writeWithBackup(CLAUDE_MD, before, after, 'CLAUDE.md');
   return { file: CLAUDE_MD, backup };
+}
+
+// --- history: every write above leaves a backup; restoring one is itself a
+// diff-confirmed, stale-checked write (so it backs up the current file too) ---
+
+const BACKUP_TARGETS = { 'settings.json': SETTINGS_FILE, 'CLAUDE.md': CLAUDE_MD };
+const BACKUP_NAME = /^(settings\.json|CLAUDE\.md)-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z)$/;
+
+export async function listBackups() {
+  const names = await fs.readdir(BACKUP_DIR).catch(() => []);
+  return names
+    .map((name) => BACKUP_NAME.exec(name))
+    .filter(Boolean)
+    .map(([name, kind, stamp]) => ({
+      name,
+      kind,
+      file: BACKUP_TARGETS[kind],
+      time: stamp.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/, 'T$1:$2:$3.$4Z'),
+    }))
+    .sort((a, b) => b.time.localeCompare(a.time));
+}
+
+export async function previewRestore(name) {
+  const m = BACKUP_NAME.exec(typeof name === 'string' ? name : '');
+  if (!m) throw bad('Unknown backup');
+  const file = BACKUP_TARGETS[m[1]];
+  let after;
+  try {
+    after = await fs.readFile(path.join(BACKUP_DIR, name), 'utf8');
+  } catch {
+    throw Object.assign(new Error('Backup not found'), { status: 404 });
+  }
+  const before = m[1] === 'CLAUDE.md' ? await readClaudeMd() : await readSettingsText();
+  return { file, before, after };
+}
+
+export async function applyRestore(name, expectedBefore) {
+  const { file, before, after } = await previewRestore(name);
+  if (before !== expectedBefore) {
+    throw Object.assign(new Error(`${path.basename(file)} changed since the preview — review the diff again`), { status: 409 });
+  }
+  const backup = await writeWithBackup(file, before, after, path.basename(file));
+  return { file, backup };
 }

@@ -7,7 +7,8 @@
     "dev": "concurrently -n server,client -c cyan,magenta \"node server/index.js\" \"npm run dev --prefix client\"",
     "server": "node server/index.js",
     "build": "npm run build --prefix client",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test": "node --test test/"
   },
   "dependencies": {
     "express": "^4.19.0"

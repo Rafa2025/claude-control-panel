@@ -45,7 +45,7 @@ export default function MarketDetail({ title, chips = [], description, links = [
         </div>
         {chips.filter(Boolean).length > 0 && (
           <div className="market-chips">
-            {chips.filter(Boolean).map((c) => <span key={c} className="badge">{c}</span>)}
+            {chips.filter(Boolean).map((c, i) => <span key={`${i}:${c}`} className="badge">{c}</span>)}
           </div>
         )}
         <p className="market-desc">{description}</p>

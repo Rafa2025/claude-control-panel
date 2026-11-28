@@ -156,7 +156,8 @@ async function scanSynced() {
   for (const bucket of await subdirs(SYNCED_DIR)) {
     for (const name of await subdirs(path.join(SYNCED_DIR, bucket))) {
       const s = await skillEntry(path.join(SYNCED_DIR, bucket, name), {
-        id: `synced:${name}`,
+        // bucket in the id: two buckets can hold skills with the same folder name
+        id: `synced:${bucket}/${name}`,
         dirName: name,
         source: 'claude.ai',
       });

@@ -3,6 +3,55 @@ import { motion } from 'framer-motion';
 import { api } from '../api.js';
 import DiffView from './DiffView.jsx';
 
+// Run the command once against a sample event (editable) and show what Claude
+// Code would do with its output. Nothing is saved.
+function HookTest({ event, command, timeout }) {
+  const [input, setInput] = useState('');
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    api.hookSample(event).then((r) => setInput(r.input)).catch((e) => setError(e.message));
+  }, [event]);
+
+  const run = async () => {
+    setRunning(true);
+    setError(null);
+    setResult(null);
+    try {
+      setResult(await api.testHook({ event, command, timeout, input }));
+    } catch (e) {
+      setError(e.message);
+    }
+    setRunning(false);
+  };
+
+  return (
+    <div className="hook-test">
+      <label>
+        <span className="muted">Sample {event} event (stdin)</span>
+        <textarea className="search-input mono hook-test-input" rows={7} value={input} onChange={(e) => setInput(e.target.value)} spellCheck={false} />
+      </label>
+      <div className="hook-test-run">
+        <button className="btn btn-mini" disabled={running || !command.trim()} onClick={run}>
+          {running ? 'Running…' : 'Run test'}
+        </button>
+        <span className="muted">Runs the command once on this machine; nothing is saved.</span>
+      </div>
+      {error && <p className="error-text">⚠ {error}</p>}
+      {result && (
+        <div className="hook-test-result mono">
+          <div><span className="muted">exit</span> {result.timedOut ? 'timed out' : result.code}</div>
+          <div className="hook-test-effect">{result.effect}</div>
+          {result.stdout && <><span className="muted">stdout</span><pre>{result.stdout}</pre></>}
+          {result.stderr && <><span className="muted">stderr</span><pre>{result.stderr}</pre></>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Add a hook to an event, or remove an existing settings.json hook. Nothing is
 // written until the user has seen the exact settings.json diff.
 // `initial` prefills an add (used by the AI helper's proposed hooks).
@@ -14,6 +63,7 @@ export default function HookEditor({ mode, event, hook, initial, onClose, onAppl
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [templates, setTemplates] = useState([]);
+  const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     if (mode !== 'add') return;
@@ -136,8 +186,18 @@ export default function HookEditor({ mode, event, hook, initial, onClose, onAppl
                 </label>
               </div>
             )}
+            {testing && (
+              <HookTest
+                event={op.event}
+                command={op.command}
+                timeout={mode === 'remove' ? hook.timeout : op.timeout}
+              />
+            )}
             <div className="editor-actions">
               <button className="btn" onClick={onClose}>Cancel</button>
+              {!testing && (
+                <button className="btn" disabled={!op.command.trim()} onClick={() => setTesting(true)}>Test</button>
+              )}
               <button
                 className="btn btn-primary"
                 disabled={busy || (mode === 'add' && !command.trim())}

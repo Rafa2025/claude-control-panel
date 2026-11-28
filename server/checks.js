@@ -73,6 +73,18 @@ function checkStopHooks(hooks) {
     }));
 }
 
+// The original review loop blocked after every reply, chat answers included.
+function checkReviewLoopVersion(hooks) {
+  return hooks
+    .filter((h) => isReviewLoop(h) && h.source === 'settings' && !/transcript_path/.test(h.command || ''))
+    .map(() => ({
+      level: 'info',
+      area: 'hooks',
+      message: 'Your review loop also blocks after chat-only replies (one wasted turn each)',
+      fix: 'In the Pipeline, remove the Review loop Stop hook and add it again from the template — the new one only blocks after turns that edited files or ran commands.',
+    }));
+}
+
 async function checkSkillDirs() {
   const out = [];
   let names = [];
@@ -159,11 +171,14 @@ async function checkSettingsJson() {
 
 const ORDER = { error: 0, warn: 1, info: 2 };
 
+export { hookScript, checkStopHooks, checkReviewLoopVersion };
+
 export async function runChecks(inv) {
   const results = (await Promise.all([
     checkSettingsJson(),
     checkHooks(inv.hooks),
     Promise.resolve(checkStopHooks(inv.hooks)),
+    Promise.resolve(checkReviewLoopVersion(inv.hooks)),
     checkSkillDirs(),
     Promise.resolve(checkPlugins(inv)),
     checkMcpAuth(),

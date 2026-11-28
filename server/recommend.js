@@ -7,6 +7,27 @@ import { CLAUDE_DIR } from './paths.js';
 
 const pexecFile = promisify(execFile);
 
+// The review loop blocks the first Stop of a turn, once (stop_hook_active is true on
+// the second), and only when the turn since the user's last prompt edited files or
+// ran commands — chat replies and read-only research stop normally. If the
+// transcript can't be read it blocks, as the plain review loop would. Written
+// without single quotes so it fits in node -e '...'.
+const REVIEW_LOOP_SCRIPT = [
+  'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{',
+  'let e={};try{e=JSON.parse(s)}catch{}',
+  'if(e.stop_hook_active)return;',
+  'let changed=true;',
+  'try{const L=require("fs").readFileSync(e.transcript_path,"utf8").trim().split("\\n");changed=false;',
+  'for(let i=L.length-1;i>=0;i--){let m;try{m=JSON.parse(L[i])}catch{continue}',
+  'if(m.isSidechain||m.isMeta)continue;const c=m.message&&m.message.content;',
+  'if(m.type==="user"){if(!(Array.isArray(c)&&c.length&&c.every((b)=>b.type==="tool_result")))break}',
+  'else if(m.type==="assistant"&&Array.isArray(c)&&c.some((b)=>b.type==="tool_use"&&/^(Edit|Write|MultiEdit|NotebookEdit|Bash)$/.test(b.name))){changed=true;break}}',
+  '}catch{changed=true}',
+  'if(changed)console.log(`{"decision":"block","reason":"Before finishing: re-check the original request, verify every requirement is met (run tests or checks if they exist), fix anything missing, then stop with a short summary."}`)',
+  '})',
+].join('');
+export const REVIEW_LOOP_COMMAND = `node -e '${REVIEW_LOOP_SCRIPT}'`;
+
 // --- hook templates: prefill the hook editor; the user still reviews the diff ---
 // Hooks run on the host, so OS-specific templates are labelled rather than
 // auto-picked (the server may be in a Linux container on a Mac host).
@@ -22,12 +43,10 @@ export const HOOK_TEMPLATES = [
   {
     id: 'review-loop',
     event: 'Stop',
-    title: 'Review loop: make Claude check its work once before stopping',
+    title: 'Review loop: make Claude check its work once before stopping (only after turns that changed things)',
     matcher: null,
-    // stop_hook_active is true on the second stop, so this blocks at most once per turn.
-    // grep (not jq) so a missing tool can never turn it into an endless block.
-    command: `grep -q '"stop_hook_active": *true' && exit 0; echo '{"decision":"block","reason":"Before finishing: re-check the original request, verify every requirement is met (run tests or checks if they exist), fix anything missing, then stop with a short summary. If this turn was only a conversational answer, just stop."}'`,
-    requires: 'nothing extra; costs one extra model turn per reply',
+    command: REVIEW_LOOP_COMMAND,
+    requires: 'node; costs one extra model turn per reply that edited files or ran commands',
   },
   {
     id: 'notify-done-macos',
@@ -282,6 +301,52 @@ function relevantPlugins(list, request, limit) {
   return [...new Map([...matched, ...popular].map((p) => [p.id, p])).values()];
 }
 
+// Keep only actions that name real things exactly; the model's output is never trusted.
+export function validateAdvisorActions(raw, { inv, plugins, skills, settingsHooks, disablable }) {
+  const pluginById = new Map(plugins.map((p) => [p.id, p]));
+  const skillById = new Map(skills.map((sk) => [sk.id, sk]));
+  const disablableById = new Map(disablable.map((p) => [p.id, p]));
+  const stageIds = new Set((inv.stages || []).map((st) => st.id));
+  const actions = [];
+  for (const a of Array.isArray(raw) ? raw : []) {
+    const why = String(a?.why || '').slice(0, 300);
+    if (a?.type === 'hook' && HOOK_EVENTS.includes(a.event) && typeof a.command === 'string' && a.command.trim()) {
+      const timeout = Number.isInteger(a.timeout) && a.timeout > 0 && a.timeout <= 600 ? a.timeout : null;
+      actions.push({ type: 'hook', event: a.event, matcher: typeof a.matcher === 'string' && a.matcher.trim() ? a.matcher.trim() : null, command: a.command.trim(), timeout, why });
+    } else if (a?.type === 'remove-hook') {
+      // must name a real settings.json hook exactly
+      const h = settingsHooks.find((x) => x.event === a.event && (x.matcher ?? null) === (a.matcher ?? null) && x.command === a.command);
+      if (h) actions.push({ type: 'remove-hook', event: h.event, matcher: h.matcher, command: h.command, why });
+    } else if (a?.type === 'plugin' && pluginById.has(a.id)) {
+      const p = pluginById.get(a.id);
+      actions.push({ type: 'plugin', id: p.id, name: p.name, description: p.description, why });
+    } else if (a?.type === 'disable-plugin' && disablableById.has(a.id)) {
+      const p = disablableById.get(a.id);
+      actions.push({ type: 'disable-plugin', id: p.id, name: p.name, description: p.description || '', why });
+    } else if (a?.type === 'skill' && skillById.has(a.id)) {
+      const sk = skillById.get(a.id);
+      actions.push({ type: 'skill', id: sk.id, name: sk.name, description: sk.description, why });
+    } else if (a?.type === 'rule' && stageIds.has(a.stage) && typeof a.text === 'string') {
+      const text = a.text.replace(/\s+/g, ' ').trim();
+      const dup = (inv.instructions || []).some((r) => r.stage === a.stage && r.text === text);
+      if (text && text.length <= 800 && !/<!--|-->/.test(text) && !dup) actions.push({ type: 'rule', stage: a.stage, text, why });
+    } else if (a?.type === 'remove-rule') {
+      const r = (inv.instructions || []).find((x) => x.stage === a.stage && x.text === a.text);
+      if (r) actions.push({ type: 'remove-rule', stage: r.stage, text: r.text, why });
+    }
+    // anything else (unknown ids, bad events, hooks that don't exist) is dropped — never surfaced
+  }
+  // With a review loop installed or proposed, other Stop hooks must only fire on the final stop.
+  if (inv.hooks.some(isReviewLoop) || actions.some((x) => x.type === 'hook' && isReviewLoop(x))) {
+    for (const x of actions) {
+      if (x.type === 'hook' && x.event === 'Stop' && !isReviewLoop(x) && !/stop_hook_active/.test(x.command)) {
+        x.command = STOP_GUARD + x.command;
+      }
+    }
+  }
+  return actions;
+}
+
 const MAX_TURNS = 16;
 
 // messages: [{ role: 'user' | 'assistant', text }] — the whole conversation so far.
@@ -340,46 +405,6 @@ export async function assistPipeline(inv, skillsCatalog, messages, model = 'haik
   ].join('\n');
 
   const parsed = extractJsonObject(await runClaude(prompt, model)) || {};
-  const pluginById = new Map(plugins.map((p) => [p.id, p]));
-  const skillById = new Map(skills.map((sk) => [sk.id, sk]));
-  const disablableById = new Map(disablable.map((p) => [p.id, p]));
-  const stageIds = new Set((inv.stages || []).map((st) => st.id));
-  const actions = [];
-  for (const a of Array.isArray(parsed.actions) ? parsed.actions : []) {
-    const why = String(a?.why || '').slice(0, 300);
-    if (a?.type === 'hook' && HOOK_EVENTS.includes(a.event) && typeof a.command === 'string' && a.command.trim()) {
-      const timeout = Number.isInteger(a.timeout) && a.timeout > 0 && a.timeout <= 600 ? a.timeout : null;
-      actions.push({ type: 'hook', event: a.event, matcher: typeof a.matcher === 'string' && a.matcher.trim() ? a.matcher.trim() : null, command: a.command.trim(), timeout, why });
-    } else if (a?.type === 'remove-hook') {
-      // must name a real settings.json hook exactly
-      const h = settingsHooks.find((x) => x.event === a.event && (x.matcher ?? null) === (a.matcher ?? null) && x.command === a.command);
-      if (h) actions.push({ type: 'remove-hook', event: h.event, matcher: h.matcher, command: h.command, why });
-    } else if (a?.type === 'plugin' && pluginById.has(a.id)) {
-      const p = pluginById.get(a.id);
-      actions.push({ type: 'plugin', id: p.id, name: p.name, description: p.description, why });
-    } else if (a?.type === 'disable-plugin' && disablableById.has(a.id)) {
-      const p = disablableById.get(a.id);
-      actions.push({ type: 'disable-plugin', id: p.id, name: p.name, description: p.description || '', why });
-    } else if (a?.type === 'skill' && skillById.has(a.id)) {
-      const sk = skillById.get(a.id);
-      actions.push({ type: 'skill', id: sk.id, name: sk.name, description: sk.description, why });
-    } else if (a?.type === 'rule' && stageIds.has(a.stage) && typeof a.text === 'string') {
-      const text = a.text.replace(/\s+/g, ' ').trim();
-      const dup = (inv.instructions || []).some((r) => r.stage === a.stage && r.text === text);
-      if (text && text.length <= 800 && !/<!--|-->/.test(text) && !dup) actions.push({ type: 'rule', stage: a.stage, text, why });
-    } else if (a?.type === 'remove-rule') {
-      const r = (inv.instructions || []).find((x) => x.stage === a.stage && x.text === a.text);
-      if (r) actions.push({ type: 'remove-rule', stage: r.stage, text: r.text, why });
-    }
-    // anything else (unknown ids, bad events, hooks that don't exist) is dropped — never surfaced
-  }
-  // With a review loop installed or proposed, other Stop hooks must only fire on the final stop.
-  if (inv.hooks.some(isReviewLoop) || actions.some((x) => x.type === 'hook' && isReviewLoop(x))) {
-    for (const x of actions) {
-      if (x.type === 'hook' && x.event === 'Stop' && !isReviewLoop(x) && !/stop_hook_active/.test(x.command)) {
-        x.command = STOP_GUARD + x.command;
-      }
-    }
-  }
+  const actions = validateAdvisorActions(parsed.actions, { inv, plugins, skills, settingsHooks, disablable });
   return { reply: String(parsed.reply || parsed.summary || '').slice(0, 2000), actions };
 }

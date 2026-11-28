@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import {
   listSkills,
   setSkillState,
@@ -13,7 +14,11 @@ import {
 import { generateSkill } from './skillgen.js';
 import { recentProjects, getSkillUsage } from './transcripts.js';
 import { getInventory } from './inventory.js';
-import { setPluginEnabled, previewHookChange, applyHookChange, previewInstructionChange, applyInstructionChange } from './config.js';
+import {
+  setPluginEnabled, previewHookChange, applyHookChange, previewInstructionChange, applyInstructionChange,
+  listBackups, previewRestore, applyRestore,
+} from './config.js';
+import { testHook, sampleEvent } from './hooktest.js';
 import { PROJECT_ROOT } from './paths.js';
 import { runChecks } from './checks.js';
 import { listItemFiles, readItemFile } from './files.js';
@@ -31,17 +36,27 @@ const HOST = process.env.HOST || '127.0.0.1';
 app.use(express.json({ limit: '2mb' }));
 
 // This API can write hooks (commands Claude Code runs automatically), so only
-// accept requests addressed to localhost, and writes only from a localhost page.
-// Blocks DNS-rebinding and cross-site form posts.
+// accept requests addressed to localhost (blocks DNS rebinding), and writes only
+// from a localhost page carrying this run's token. The token comes from GET
+// /api/session, which another site can't read (no CORS), and the custom header
+// forces a CORS preflight this server never approves — so cross-site form posts
+// and fetches can't write.
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+const TOKEN = crypto.randomBytes(24).toString('hex');
+const tokenOk = (t) => typeof t === 'string' && t.length === TOKEN.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(TOKEN));
 app.use((req, res, next) => {
   if (!LOCAL_HOST.test(req.headers.host || '')) return res.status(403).json({ error: 'Host not allowed' });
-  const origin = req.headers.origin;
-  if (req.method !== 'GET' && origin && !LOCAL_ORIGIN.test(origin)) {
-    return res.status(403).json({ error: 'Origin not allowed' });
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const origin = req.headers.origin;
+    if (origin && !LOCAL_ORIGIN.test(origin)) return res.status(403).json({ error: 'Origin not allowed' });
+    if (!tokenOk(req.headers['x-ccp-token'])) return res.status(403).json({ error: 'Missing or invalid session token — reload the page' });
   }
   next();
+});
+
+app.get('/api/session', (_req, res) => {
+  res.set('cache-control', 'no-store').json({ token: TOKEN });
 });
 
 const wrap = (fn) => (req, res) =>
@@ -180,6 +195,26 @@ app.post('/api/hooks/preview', wrap(async (req, res) => {
 
 app.post('/api/hooks/apply', wrap(async (req, res) => {
   res.json(await applyHookChange(req.body?.op, req.body?.before));
+}));
+
+app.get('/api/hooks/sample', wrap(async (req, res) => {
+  res.json({ input: JSON.stringify(sampleEvent(req.query.event), null, 2) });
+}));
+
+app.post('/api/hooks/test', wrap(async (req, res) => {
+  res.json(await testHook(req.body || {}));
+}));
+
+app.get('/api/backups', wrap(async (_req, res) => {
+  res.json({ backups: await listBackups() });
+}));
+
+app.post('/api/backups/preview', wrap(async (req, res) => {
+  res.json(await previewRestore(req.body?.name));
+}));
+
+app.post('/api/backups/restore', wrap(async (req, res) => {
+  res.json(await applyRestore(req.body?.name, req.body?.before));
 }));
 
 // Body-parser errors (malformed JSON) would otherwise get Express's HTML stack-trace page.

@@ -1,4 +1,11 @@
-async function request(url, options) {
+// Writes carry this server run's token (see the guard in server/index.js).
+let token = null;
+async function request(url, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  if (method !== 'GET') {
+    token ||= (await (await fetch('/api/session')).json()).token;
+    options = { ...options, headers: { ...options.headers, 'x-ccp-token': token } };
+  }
   const res = await fetch(url, options);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
@@ -113,4 +120,24 @@ export const api = {
       body: JSON.stringify({ update: true }),
     }),
   usage: () => request('/api/usage'),
+  hookSample: (event) => request(`/api/hooks/sample?event=${encodeURIComponent(event)}`),
+  testHook: (body) =>
+    request('/api/hooks/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  backups: () => request('/api/backups'),
+  previewRestore: (name) =>
+    request('/api/backups/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }),
+  restoreBackup: (name, before) =>
+    request('/api/backups/restore', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, before }),
+    }),
 };
