@@ -18,7 +18,7 @@ import { PROJECT_ROOT } from './paths.js';
 import { runChecks } from './checks.js';
 import { listItemFiles, readItemFile } from './files.js';
 import { getContextCost } from './cost.js';
-import { HOOK_TEMPLATES, INSTRUCTION_TEMPLATES, searchPlugins, aiPick, installPlugin, pluginDetail, assistPipeline } from './recommend.js';
+import { templatesFor, INSTRUCTION_TEMPLATES, searchPlugins, aiPick, installPlugin, pluginDetail, assistPipeline } from './recommend.js';
 import { getMarketplace, installSkill, getSkillDoc } from './marketplace.js';
 import { startScan, getSuggestions, dismissSuggestion } from './suggester.js';
 import { getUsage } from './usage.js';
@@ -134,9 +134,10 @@ app.get('/api/cost', wrap(async (_req, res) => {
   res.json(await getContextCost(await getInventory()));
 }));
 
-app.get('/api/hook-templates', (_req, res) => {
-  res.json({ templates: HOOK_TEMPLATES, instructionTemplates: INSTRUCTION_TEMPLATES });
-});
+app.get('/api/hook-templates', wrap(async (_req, res) => {
+  const inv = await getInventory();
+  res.json({ templates: templatesFor(inv.hooks), instructionTemplates: INSTRUCTION_TEMPLATES });
+}));
 
 app.post('/api/instructions/preview', wrap(async (req, res) => {
   res.json(await previewInstructionChange(req.body?.op));

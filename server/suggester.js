@@ -97,7 +97,8 @@ export async function startScan(rawTopic, rawModel) {
   // headless Claude with web search; runs detached from the request cycle
   const child = execFile(
     'claude',
-    ['-p', prompt, '--model', model, '--allowedTools', 'WebSearch', '--output-format', 'json'],
+    // --safe-mode: keep the user's hooks/CLAUDE.md rules out of this internal call (see claude.js).
+    ['-p', prompt, '--model', model, '--allowedTools', 'WebSearch', '--output-format', 'json', '--safe-mode'],
     { timeout: SCAN_TIMEOUT, maxBuffer: 8 * 1024 * 1024, env },
     async (err, stdout) => {
       try {

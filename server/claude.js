@@ -26,7 +26,10 @@ function claudeOnce(prompt, model) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'claude',
-      ['-p', prompt, '--model', model, '--output-format', 'json'],
+      // --safe-mode: the panel's own calls must not run the user's pipeline (hooks,
+      // CLAUDE.md rules, plugins) — a Stop review hook would replace the JSON
+      // result with its review message. Auth and built-in tools still work.
+      ['-p', prompt, '--model', model, '--output-format', 'json', '--safe-mode'],
       { timeout: CALL_TIMEOUT, maxBuffer: 8 * 1024 * 1024, env: cleanEnv() },
       (err, stdout) => {
         if (err && !stdout) {

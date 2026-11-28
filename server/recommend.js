@@ -88,6 +88,18 @@ export const HOOK_TEMPLATES = [
   },
 ];
 
+// A Stop hook that blocks once (the review loop) makes Claude Code fire Stop twice
+// per reply. Other Stop hooks then run twice too, unless guarded to the final stop.
+export const STOP_GUARD = `grep -q '"stop_hook_active": *true' || exit 0; `;
+export const isReviewLoop = (h) => h.event === 'Stop' && /stop_hook_active/.test(h.command || '') && /"decision"\s*:\s*"block"/.test(h.command || '');
+
+// Templates as offered for this setup: with a review loop installed, other Stop
+// templates fire only on the final stop.
+export function templatesFor(hooks) {
+  if (!hooks.some(isReviewLoop)) return HOOK_TEMPLATES;
+  return HOOK_TEMPLATES.map((t) => (t.event === 'Stop' && t.id !== 'review-loop' ? { ...t, command: STOP_GUARD + t.command } : t));
+}
+
 // Ready-made rules for the CLAUDE.md pipeline section, one or more per stage.
 export const INSTRUCTION_TEMPLATES = [
   { stage: 'clarify', text: 'For any non-trivial task, first ask the user clarifying questions until there are no loose ends (use AskUserQuestion; the grill-core and task-router skills help), then confirm the plan before starting.' },
@@ -360,6 +372,14 @@ export async function assistPipeline(inv, skillsCatalog, messages, model = 'haik
       if (r) actions.push({ type: 'remove-rule', stage: r.stage, text: r.text, why });
     }
     // anything else (unknown ids, bad events, hooks that don't exist) is dropped — never surfaced
+  }
+  // With a review loop installed or proposed, other Stop hooks must only fire on the final stop.
+  if (inv.hooks.some(isReviewLoop) || actions.some((x) => x.type === 'hook' && isReviewLoop(x))) {
+    for (const x of actions) {
+      if (x.type === 'hook' && x.event === 'Stop' && !isReviewLoop(x) && !/stop_hook_active/.test(x.command)) {
+        x.command = STOP_GUARD + x.command;
+      }
+    }
   }
   return { reply: String(parsed.reply || parsed.summary || '').slice(0, 2000), actions };
 }

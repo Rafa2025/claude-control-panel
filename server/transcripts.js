@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import readline from 'node:readline';
 import path from 'node:path';
 import { CLAUDE_DIR } from './paths.js';
 
@@ -63,31 +65,44 @@ export async function recentProjects(limit = 15) {
 }
 
 // Skill usage = Skill tool calls in transcripts from the last 30 days.
-let usageCache = { at: 0, map: {} };
+// Transcripts are large (tens of MB) and mostly append-only, so each file is
+// streamed line by line and its counts cached by size + mtime: only new or
+// changed transcripts are re-read.
+const fileCounts = new Map(); // file -> { size, mtimeMs, counts }
 
-export async function getSkillUsage() {
-  if (Date.now() - usageCache.at < 5 * 60_000) return usageCache.map;
-  const map = {};
-  for (const t of await listTranscripts(USAGE_WINDOW)) {
-    let text;
-    try {
-      text = await fs.readFile(t.file, 'utf8');
-    } catch {
-      continue;
-    }
-    if (!text.includes('"name":"Skill"')) continue;
-    for (const line of text.split('\n')) {
-      if (!line.includes('"name":"Skill"')) continue;
-      let d;
-      try { d = JSON.parse(line); } catch { continue; }
-      const content = d.message?.content;
-      if (!Array.isArray(content)) continue;
-      for (const b of content) {
-        const skill = b.type === 'tool_use' && b.name === 'Skill' && b.input?.skill;
-        if (typeof skill === 'string') map[skill] = (map[skill] || 0) + 1;
-      }
+async function countSkillCalls(file) {
+  const counts = {};
+  const rl = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (!line.includes('"name":"Skill"')) continue;
+    let d;
+    try { d = JSON.parse(line); } catch { continue; }
+    const content = d.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const b of content) {
+      const skill = b.type === 'tool_use' && b.name === 'Skill' && b.input?.skill;
+      if (typeof skill === 'string') counts[skill] = (counts[skill] || 0) + 1;
     }
   }
-  usageCache = { at: Date.now(), map };
+  return counts;
+}
+
+export async function getSkillUsage() {
+  const map = {};
+  const seen = new Set();
+  for (const t of await listTranscripts(USAGE_WINDOW)) {
+    seen.add(t.file);
+    let cached = fileCounts.get(t.file);
+    if (!cached || cached.size !== t.size || cached.mtimeMs !== t.mtimeMs) {
+      try {
+        cached = { size: t.size, mtimeMs: t.mtimeMs, counts: await countSkillCalls(t.file) };
+        fileCounts.set(t.file, cached);
+      } catch {
+        continue; // unreadable transcript
+      }
+    }
+    for (const [skill, n] of Object.entries(cached.counts)) map[skill] = (map[skill] || 0) + n;
+  }
+  for (const file of fileCounts.keys()) if (!seen.has(file)) fileCounts.delete(file); // aged out
   return map;
 }

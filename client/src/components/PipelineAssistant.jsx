@@ -76,7 +76,9 @@ export default function PipelineAssistant({ onAddHook, onRemoveHook, onAddRule, 
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, busy]);
 
-  const lastPlan = messages.map((m, i) => (m.actions?.length ? i : -1)).filter((i) => i >= 0).at(-1);
+  // Only the latest reply's plan is actionable. A reply with no actions (e.g. a
+  // clarifying question) retires every earlier plan rather than leaving it live.
+  const lastPlan = messages.map((m, i) => (m.role === 'assistant' ? i : -1)).filter((i) => i >= 0).at(-1);
 
   const markDone = (mi, ai) => {
     setMessages((ms) => ms.map((m, i) => (i === mi ? { ...m, done: [...(m.done || []), ai] } : m)));

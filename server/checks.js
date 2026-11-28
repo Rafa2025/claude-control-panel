@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { CLAUDE_DIR } from './paths.js';
 import { SKILLS_DIR, SYNCED_DIRNAME } from './skills.js';
+import { isReviewLoop, STOP_GUARD } from './recommend.js';
 
 // Read-only health checks over the user-level setup. Each finding says what is
 // wrong and how to fix it; nothing here changes any file.
@@ -15,44 +16,61 @@ function expandHome(p) {
     .replace(/^\$\{?HOME\}?(?=\/|$)/, os.homedir());
 }
 
-// Path-looking tokens in a hook command: /abs, ~/x, $HOME/x, ${HOME}/x.
-function pathTokens(command) {
-  return command
-    .split(/\s+/)
-    .map((t) => t.replace(/^["']|["']$/g, ''))
-    .filter((t) => /^(\/|~\/|\$\{?HOME\}?\/)/.test(t));
+const isPath = (t) => /^(\/|~\/|\$\{?HOME\}?\/)/.test(t);
+const INTERPRETERS = new Set(['bash', 'sh', 'zsh', 'python', 'python3', 'node', 'bun', 'deno', 'ruby', 'perl']);
+
+// The script a hook runs: its first word, or the word after an interpreter
+// ("python3 ~/x.py"). Only that must exist — other paths in the command are
+// often outputs the hook creates (">> $HOME/log.jsonl", "mkdir -p $HOME/dir").
+function hookScript(command) {
+  const words = command.trim().split(/\s+/).map((t) => t.replace(/^["']|["']$/g, ''));
+  if (isPath(words[0])) return { raw: words[0], direct: true };
+  if (INTERPRETERS.has(words[0].split('/').pop()) && words[1] && isPath(words[1])) return { raw: words[1], direct: false };
+  return null;
 }
 
 async function checkHooks(hooks) {
   const out = [];
   for (const h of hooks) {
     if (h.source !== 'settings' || h.type !== 'command' || !h.command) continue;
-    const tokens = pathTokens(h.command);
-    for (const [i, raw] of tokens.entries()) {
-      const p = expandHome(raw);
-      const exists = await fs.stat(p).then(() => true).catch(() => false);
-      if (!exists) {
-        out.push({
-          level: 'error',
-          area: 'hooks',
-          message: `${h.event} hook: ${raw} is missing`,
-          fix: 'Restore the script or remove the hook from the pipeline diagram.',
-        });
-        continue;
-      }
-      // The command itself (first token) must be executable to run directly.
-      const isCommand = i === 0 && h.command.trim().replace(/^["']/, '').startsWith(raw);
-      if (isCommand && !(await fs.access(p, constants.X_OK).then(() => true).catch(() => false))) {
-        out.push({
-          level: 'error',
-          area: 'hooks',
-          message: `${h.event} hook: ${raw} is not executable`,
-          fix: `chmod +x ${raw}`,
-        });
-      }
+    const script = hookScript(h.command);
+    if (!script) continue; // inline command — nothing on disk to check
+    const p = expandHome(script.raw);
+    if (!(await fs.stat(p).then(() => true).catch(() => false))) {
+      out.push({
+        level: 'error',
+        area: 'hooks',
+        message: `${h.event} hook: ${script.raw} is missing`,
+        fix: 'Restore the script or remove the hook from the pipeline diagram.',
+      });
+      continue;
+    }
+    // Run directly (not via an interpreter), it must be executable.
+    if (script.direct && !(await fs.access(p, constants.X_OK).then(() => true).catch(() => false))) {
+      out.push({
+        level: 'error',
+        area: 'hooks',
+        message: `${h.event} hook: ${script.raw} is not executable`,
+        fix: `chmod +x ${script.raw}`,
+      });
     }
   }
   return out;
+}
+
+// With a review loop, Stop fires twice per reply; an unguarded Stop hook runs twice.
+function checkStopHooks(hooks) {
+  if (!hooks.some(isReviewLoop)) return [];
+  return hooks
+    .filter((h) => h.event === 'Stop' && !isReviewLoop(h) && !/stop_hook_active/.test(h.command || ''))
+    .map((h) => ({
+      level: 'warn',
+      area: 'hooks',
+      message: `Stop hook runs twice per reply because of the review loop: ${(h.command || '').slice(0, 60)}`,
+      fix: h.source === 'settings'
+        ? `To run it only on the final stop, start its command with: ${STOP_GUARD.trim()}`
+        : `It comes from ${h.source}; disable it or remove the review loop if running twice matters.`,
+    }));
 }
 
 async function checkSkillDirs() {
@@ -145,6 +163,7 @@ export async function runChecks(inv) {
   const results = (await Promise.all([
     checkSettingsJson(),
     checkHooks(inv.hooks),
+    Promise.resolve(checkStopHooks(inv.hooks)),
     checkSkillDirs(),
     Promise.resolve(checkPlugins(inv)),
     checkMcpAuth(),
