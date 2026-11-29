@@ -31,7 +31,6 @@ import { getUsage } from './usage.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4310;
-// The container sets HOST=0.0.0.0 and publishes the port on 127.0.0.1 only.
 const HOST = process.env.HOST || '127.0.0.1';
 
 app.use(express.json({ limit: '2mb' }));
@@ -228,7 +227,7 @@ app.use('/api', (err, _req, res, _next) => {
   res.status(err.status || 500).json({ error: err.message });
 });
 
-// Serve the built client when present (container / `npm start`); in dev, Vite serves it.
+// Serve the built client when present (`npm start` / the app launcher); in dev, Vite serves it.
 const DIST = path.join(PROJECT_ROOT, 'client', 'dist');
 if (fs.existsSync(DIST)) {
   app.use(express.static(DIST));

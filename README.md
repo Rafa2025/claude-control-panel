@@ -2,7 +2,7 @@
 
 A local web dashboard for seeing and managing your whole [Claude Code](https://claude.com/claude-code)
 setup — skills, plugins, mods, themes, hooks, MCP servers, subagents and commands — instead of
-digging through `~/.claude` by hand. Runs on localhost for a single user, natively or in a container.
+digging through `~/.claude` by hand. Runs on localhost for a single user, as a desktop app on macOS, Linux and Windows.
 
 > Built as a learning project. No auth, no cloud — it reads your user-level `~/.claude`
 > config and shells out to the `claude` CLI, nothing else.
@@ -17,7 +17,7 @@ Four pages:
   - **Hooks** live in `~/.claude/settings.json`; Claude Code runs them on their events (e.g. a UserPromptSubmit hook's output is added to the prompt; a Stop hook can make Claude review once before finishing).
   - **Rules** live in a managed section of `~/.claude/CLAUDE.md` (between `<!-- ccp:pipeline -->` markers — the rest of the file is never touched), which Claude Code loads into every session. They cover behaviours that have no event, like clarifying first or asking before installing.
 - **+** on a stage adds a hook (on one of its events) or a rule, with templates — including a clarify reminder and a review loop. The review loop reads the session transcript and blocks stopping (at most once) only after turns that edited files or ran commands, so chat replies and read-only research stop normally. Click a hook or rule to remove it. Every write shows the exact diff, saves a backup to `data/backups/`, and is refused if the file changed since the preview.
-- **Test a hook** before saving: the hook editor's **Test** button runs the command once against a sample event for its type (editable JSON on stdin) and shows the exit code, stdout, stderr and what Claude Code would do with the result (block, add context, no effect…). It runs where the server runs — inside the container under Docker.
+- **Test a hook** before saving: the hook editor's **Test** button runs the command once against a sample event for its type (editable JSON on stdin) and shows the exit code, stdout, stderr and what Claude Code would do with the result (block, add context, no effect…). It runs on your machine, like Claude Code would run it.
 - **AI helper (conversation)**: describe how you work or what you want, and go back and forth with an advisor (a `claude` call per turn) until the pipeline is right. It asks clarifying questions when your goal is vague, proposes a complete plan, and revises it as you push back. It knows the stages. Plans can add/remove hooks, add/remove rules, install plugins/mods, disable plugins and install skills; everything is validated against your real setup and catalogs (the plugin behind your active theme is never offered for disabling). Only the latest plan is actionable, nothing changes until you apply a step (hooks: prefilled editor → diff → Save; installs/disables: confirm click), and the advisor is told which steps you applied. The setup is re-read every turn, so applied changes are real and show up in the diagram and on the Setup page.
 - **Pipeline analyst**: one click audits the pipeline against evidence instead of a description — the last 14 days of session transcripts (tool and skill calls, how often each hook fired, blocked or errored, prompts that read like corrections), the health checks and the always-on context cost. It returns a 0–100 score, a summary, strengths and up to 8 findings, each with its evidence, a recommendation and optional fix steps. Fixes go through the same validation and editors as the advisor's steps; nothing changes until you apply one. Stats from hooks you've since removed are marked as history. The score varies a few points between runs — treat the findings as the signal.
 
@@ -52,58 +52,54 @@ Secret-bearing values (env, MCP env/headers) are shown as key names only.
 
 ## Tech stack
 
-- **Backend** — Node/Express (`server/`). Reads `~/.claude`, writes only to the scoped skill dirs and its data dir. API (and built client) on port **4310**.
+- **Backend** — Node/Express (`server/`). Reads `~/.claude`; writes only what's listed under Safety & scope, always behind a confirmation. API (and built client) on port **4310**.
 - **Frontend** — React + Vite + Framer Motion (`client/`). Dev server on port **5173**, proxying `/api` to the backend.
 - AI features shell out to your authenticated `claude` CLI in headless mode — no API key needed.
 
-## Running it
+## Install
 
-### Container (any OS with Docker)
+Requires **Node.js 18+** and **Claude Code** (the `claude` CLI, logged in — the panel uses your normal login, no API key or token).
 
 ```bash
-HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up --build
+git clone https://github.com/Rafa2025/claude-control-panel.git
+cd claude-control-panel
 ```
 
-Then open **http://localhost:4310**. Compose mounts `~/.claude` and `~/.claude.json` at the
-same absolute paths they have on the host (and sets `HOME` to match), so paths inside your
-config resolve identically. Runtime state goes to `./data`.
-
-- **AI features in the container:** on macOS your Claude credentials live in the Keychain,
-  which the container can't read. Run `claude setup-token` on the host, `export
-  CLAUDE_CODE_OAUTH_TOKEN=<token>`, then start compose.
-- `~/.claude.json` must exist before you start (otherwise Docker creates a directory there).
-  Running Claude Code once creates it.
-- Skills that are symlinks to folders outside `~/.claude` only resolve if you add that folder
-  as an extra volume (e.g. in a `compose.override.yaml`).
-- On Windows, run compose from WSL2 so `HOME` and the paths behave like Linux.
-- Plugins installed through the **Claude desktop app** (from claude.ai) live in the app's data folder (`~/Library/Application Support/Claude` on macOS). Mount it at the same path and set `CLAUDE_APP_DIR` to include them in the container.
-
-### Native
-
-Requires Node.js 18+ and the `claude` CLI (logged in).
+**macOS / Linux**
 
 ```bash
-npm install
-npm install --prefix client
-npm run dev            # API on :4310 + Vite on http://localhost:5173
-# or: npm run build && npm start   → everything on http://localhost:4310
+./install.sh
+```
+
+**Windows** (PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+The installer installs dependencies, builds the app and adds an icon — **Applications** on macOS (drag it to the Dock), the **app menu** on Linux, the **Start menu and Desktop** on Windows — then opens the panel. Clicking the icon starts the panel in the background if it isn't running and opens **http://localhost:4310** in your browser.
+
+| | macOS / Linux | Windows |
+|---|---|---|
+| Update (after `git pull`) | `./install.sh` | `install.ps1` |
+| Stop the server | `./install.sh --stop` | `scripts\stop.ps1` |
+| Remove the app | `./install.sh --uninstall` | `install.ps1 -Uninstall` |
+
+On macOS and Linux the app runs from its own copy, so it keeps working wherever you cloned the repo (macOS blocks apps from reading Documents, Desktop and Downloads): `~/Library/Application Support/Claude Control Panel` on macOS, `~/.local/share/claude-control-panel` on Linux. Its `data/` folder there holds the backups shown in Health → History and the server log (`server.log`). On Windows the app runs from the clone and uses its `data\` folder. Removing the app never touches your `~/.claude` config or your backups.
+
+> Tested on macOS. The Linux and Windows installers are written to the same design but haven't been run on those systems yet.
+
+## Development
+
+```bash
+npm install && npm install --prefix client
+npm run dev            # API on :4310 + Vite with hot reload on http://localhost:5173
 npm test               # node:test suite for the server (no network, temp HOME)
 ```
 
-If AI features 401, run `claude login` in a terminal — headless calls use your existing CLI
-credentials. `DATA_DIR`, `HOST` and `PORT` env vars override the defaults.
+Running from the clone uses the clone's own `data/` folder, separate from the installed app's. Stop the installed app first (`./install.sh --stop`) — both use port 4310.
 
-### Desktop launcher (Linux / GNOME)
-
-Install an app-menu launcher so you can open the dashboard with a click — it starts the dev
-server if it isn't already running, then opens your browser:
-
-```bash
-scripts/install-launcher.sh
-```
-
-Then search for **Claude Control Panel** in your app menu (or pin it to the dock). Remove it
-with `scripts/install-launcher.sh --uninstall`. The app icon lives at `client/public/icon.svg`.
+If AI features fail with 401, run `claude login` in a terminal. `DATA_DIR`, `HOST` and `PORT` env vars override the defaults.
 
 ## Safety & scope
 
@@ -141,6 +137,8 @@ client/
                   DiffView, ModelSelect
   src/styles.css  Claude Desktop-inspired theme
 test/             node:test suite (config, checks, recommend, hooktest, analyst)
+install.sh        installer + app icon for macOS / Linux   (install.ps1 for Windows)
+scripts/          launch / stop the server (.sh and .ps1), used by the app icon
 ```
 
 ## Notes

@@ -1,25 +1,35 @@
 #!/usr/bin/env bash
-# Launch Claude Control Panel: start the dev server if it isn't already running,
-# wait for it to come up, then open the dashboard in the default browser.
+# Start Claude Control Panel if it isn't running, then open it in the browser.
+# Used by the app icon that install.sh creates; safe to run by hand.
 set -euo pipefail
 
-# project root = parent of this script's directory (portable, no hardcoded path)
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-URL="http://localhost:5173"
-LOG="/tmp/claude-control-panel.log"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+URL="http://localhost:4310"
+DATA="$DIR/data"
 
-is_up() { curl -fsS -o /dev/null --max-time 2 "$URL" 2>/dev/null; }
+# Apps opened from Finder / a desktop menu don't get your shell's PATH, so
+# install.sh records where node and claude live.
+[ -f "$DATA/launcher.env" ] && . "$DATA/launcher.env"
 
-if ! is_up; then
-  cd "$PROJECT_DIR"
-  # detach fully so the server keeps running after this script (and terminal) exit
-  setsid nohup npm run dev >"$LOG" 2>&1 &
-  # wait up to ~30s for Vite to be ready
-  for _ in $(seq 1 60); do
-    is_up && break
-    sleep 0.5
-  done
+up() { curl -fs -o /dev/null --max-time 2 "$URL/api/session"; }
+
+if ! up; then
+  mkdir -p "$DATA"
+  cd "$DIR"
+  nohup "${NODE:-node}" server/index.js >>"$DATA/server.log" 2>&1 &
+  echo $! >"$DATA/server.pid"
+  for _ in $(seq 1 60); do up && break; sleep 0.25; done
 fi
 
-xdg-open "$URL" >/dev/null 2>&1 || true
+if ! up; then
+  msg="Claude Control Panel did not start. See $DATA/server.log"
+  echo "$msg" >&2
+  if [ "$(uname -s)" = Darwin ]; then
+    osascript -e "display alert \"Claude Control Panel\" message \"$msg\"" >/dev/null 2>&1 || true
+  else
+    command -v notify-send >/dev/null && notify-send "Claude Control Panel" "$msg" || true
+  fi
+  exit 1
+fi
+
+if [ "$(uname -s)" = Darwin ]; then open "$URL"; else xdg-open "$URL" >/dev/null 2>&1 & fi

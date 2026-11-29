@@ -3,7 +3,7 @@ import os from 'node:os';
 
 // Dry-run a hook command the way Claude Code would: sample event JSON on stdin,
 // then read stdout / exit code into what Claude Code would do with them.
-// It runs where this server runs (the container, under Docker), not necessarily the host.
+// It runs on this machine, with the server's user and environment.
 
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 const MAX_OUT = 64 * 1024;

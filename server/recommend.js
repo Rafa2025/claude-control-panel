@@ -30,8 +30,7 @@ const REVIEW_LOOP_SCRIPT = [
 export const REVIEW_LOOP_COMMAND = `node -e '${REVIEW_LOOP_SCRIPT}'`;
 
 // --- hook templates: prefill the hook editor; the user still reviews the diff ---
-// Hooks run on the host, so OS-specific templates are labelled rather than
-// auto-picked (the server may be in a Linux container on a Mac host).
+// OS-specific templates are labelled; the user picks the one for their OS.
 export const HOOK_TEMPLATES = [
   {
     id: 'clarify-reminder',

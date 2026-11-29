@@ -6,7 +6,7 @@ import { CLAUDE_DIR } from './paths.js';
 
 // Read-only facts mined from Claude Code session transcripts
 // (~/.claude/projects/<project>/<session-id>.jsonl): skill usage counts and the
-// projects worked on recently. Works the same natively and in a container.
+// projects worked on recently.
 const PROJECTS_DIR = path.join(CLAUDE_DIR, 'projects');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROJECTS_WINDOW = 7 * 24 * 60 * 60 * 1000;
