@@ -54,11 +54,12 @@ Secret-bearing values (env, MCP env/headers) are shown as key names only.
 
 - **Backend** — Node/Express (`server/`). Reads `~/.claude`; writes only what's listed under Safety & scope, always behind a confirmation. API (and built client) on port **4310**.
 - **Frontend** — React + Vite + Framer Motion (`client/`). Dev server on port **5173**, proxying `/api` to the backend.
+- **Desktop app** — Electron (`desktop/main.js`) runs the server inside the app and shows the UI in its own window.
 - AI features shell out to your authenticated `claude` CLI in headless mode — no API key needed.
 
 ## Install
 
-Requires **Node.js 18+** and **Claude Code** (the `claude` CLI, logged in — the panel uses your normal login, no API key or token).
+Requires **Node.js 18+** (to build the app) and **Claude Code** (the `claude` CLI, logged in — the panel uses your normal login, no API key or token).
 
 ```bash
 git clone https://github.com/Rafa2025/claude-control-panel.git
@@ -77,27 +78,30 @@ cd claude-control-panel
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-The installer installs dependencies, builds the app and adds an icon — **Applications** on macOS (drag it to the Dock), the **app menu** on Linux, the **Start menu and Desktop** on Windows — then opens the panel. Clicking the icon starts the panel in the background if it isn't running and opens **http://localhost:4310** in your browser.
+The installer builds the panel into a standalone desktop app (Electron, about 250 MB) and opens it. It runs in its own window with its own icon — no browser needed — and its server runs inside the app, so **closing the window quits it and stops the server**. Links to external sites open in your normal browser.
 
-| | macOS / Linux | Windows |
-|---|---|---|
-| Update (after `git pull`) | `./install.sh` | `install.ps1` |
-| Stop the server | `./install.sh --stop` | `scripts\stop.ps1` |
-| Remove the app | `./install.sh --uninstall` | `install.ps1 -Uninstall` |
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Open it | Applications → Claude Control Panel (drag it to the Dock) | app menu | Start menu or Desktop |
+| App | `~/Applications/Claude Control Panel.app` | `~/.local/share/claude-control-panel/app` | `%LOCALAPPDATA%\Programs\Claude Control Panel` |
+| Data (backups for Health → History) | `~/Library/Application Support/Claude Control Panel/data` | `~/.config/Claude Control Panel/data` | `%APPDATA%\Claude Control Panel\data` |
+| Update (after `git pull`) | `./install.sh` | `./install.sh` | `install.ps1` |
+| Remove | `./install.sh --uninstall` | `./install.sh --uninstall` | `install.ps1 -Uninstall` |
 
-On macOS and Linux the app runs from its own copy, so it keeps working wherever you cloned the repo (macOS blocks apps from reading Documents, Desktop and Downloads): `~/Library/Application Support/Claude Control Panel` on macOS, `~/.local/share/claude-control-panel` on Linux. Its `data/` folder there holds the backups shown in Health → History and the server log (`server.log`). On Windows the app runs from the clone and uses its `data\` folder. Removing the app never touches your `~/.claude` config or your backups.
+Removing the app never touches your `~/.claude` config or your backups. The first install brings over backups from earlier versions.
 
-> Tested on macOS. The Linux and Windows installers are written to the same design but haven't been run on those systems yet.
+> Tested on macOS. The Linux and Windows installers follow the same design but haven't been run on those systems yet.
 
 ## Development
 
 ```bash
 npm install && npm install --prefix client
 npm run dev            # API on :4310 + Vite with hot reload on http://localhost:5173
+npm run app            # build, then open the desktop window from the clone
 npm test               # node:test suite for the server (no network, temp HOME)
 ```
 
-Running from the clone uses the clone's own `data/` folder, separate from the installed app's. Stop the installed app first (`./install.sh --stop`) — both use port 4310.
+Running from the clone uses the clone's own `data/` folder, separate from the installed app's. Quit the installed app first — both use port 4310 (the desktop window reuses a server that's already running, such as `npm run dev`).
 
 If AI features fail with 401, run `claude login` in a terminal. `DATA_DIR`, `HOST` and `PORT` env vars override the defaults.
 
@@ -137,8 +141,8 @@ client/
                   DiffView, ModelSelect
   src/styles.css  Claude Desktop-inspired theme
 test/             node:test suite (config, checks, recommend, hooktest, analyst)
-install.sh        installer + app icon for macOS / Linux   (install.ps1 for Windows)
-scripts/          launch / stop the server (.sh and .ps1), used by the app icon
+desktop/main.js   Electron shell: runs the server in-process, opens the window
+install.sh        builds and installs the desktop app on macOS / Linux   (install.ps1 for Windows)
 ```
 
 ## Notes

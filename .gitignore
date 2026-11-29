@@ -15,5 +15,3 @@ data/backups/
 
 # logs
 *.log
-data/launcher.env
-data/server.pid
