@@ -16,8 +16,10 @@ Four pages:
 - Everything in the diagram is real config that Claude Code follows:
   - **Hooks** live in `~/.claude/settings.json`; Claude Code runs them on their events (e.g. a UserPromptSubmit hook's output is added to the prompt; a Stop hook can make Claude review once before finishing).
   - **Rules** live in a managed section of `~/.claude/CLAUDE.md` (between `<!-- ccp:pipeline -->` markers — the rest of the file is never touched), which Claude Code loads into every session. They cover behaviours that have no event, like clarifying first or asking before installing.
-- **+** on a stage adds a hook (on one of its events) or a rule, with templates — including a clarify reminder and a review loop that blocks stopping at most once. Click a hook or rule to remove it. Every write shows the exact diff, saves a backup to `data/backups/`, and is refused if the file changed since the preview.
+- **+** on a stage adds a hook (on one of its events) or a rule, with templates — including a clarify reminder and a review loop. The review loop reads the session transcript and blocks stopping (at most once) only after turns that edited files or ran commands, so chat replies and read-only research stop normally. Click a hook or rule to remove it. Every write shows the exact diff, saves a backup to `data/backups/`, and is refused if the file changed since the preview.
+- **Test a hook** before saving: the hook editor's **Test** button runs the command once against a sample event for its type (editable JSON on stdin) and shows the exit code, stdout, stderr and what Claude Code would do with the result (block, add context, no effect…). It runs where the server runs — inside the container under Docker.
 - **AI helper (conversation)**: describe how you work or what you want, and go back and forth with an advisor (a `claude` call per turn) until the pipeline is right. It asks clarifying questions when your goal is vague, proposes a complete plan, and revises it as you push back. It knows the stages. Plans can add/remove hooks, add/remove rules, install plugins/mods, disable plugins and install skills; everything is validated against your real setup and catalogs (the plugin behind your active theme is never offered for disabling). Only the latest plan is actionable, nothing changes until you apply a step (hooks: prefilled editor → diff → Save; installs/disables: confirm click), and the advisor is told which steps you applied. The setup is re-read every turn, so applied changes are real and show up in the diagram and on the Setup page.
+- **Pipeline analyst**: one click audits the pipeline against evidence instead of a description — the last 14 days of session transcripts (tool and skill calls, how often each hook fired, blocked or errored, prompts that read like corrections), the health checks and the always-on context cost. It returns a 0–100 score, a summary, strengths and up to 8 findings, each with its evidence, a recommendation and optional fix steps. Fixes go through the same validation and editors as the advisor's steps; nothing changes until you apply one. Stats from hooks you've since removed are marked as history. The score varies a few points between runs — treat the findings as the signal.
 
 ### Setup
 Where everything is, in sub-tabs:
@@ -41,6 +43,7 @@ Secret-bearing values (env, MCP env/headers) are shown as key names only.
 
 ### Health
 - Health checks (invalid `settings.json`, missing or non-executable hook scripts, broken skill symlinks, skill folders without `SKILL.md`, plugins enabled but not installed, MCP servers waiting for auth, each with a fix), the always-on **context cost** per item (plugins via `claude plugin details`, the rest estimated at 4 chars ≈ 1 token), and key settings.
+- **History**: every backup in `data/backups/`, newest first. **Restore…** shows the diff from the current file to the backup, refuses if the file changed since that preview, and backs up the current file first — so a restore can itself be undone.
 
 ### Everywhere
 - Model picker (Haiku / Sonnet / Opus) for every AI-backed action.
@@ -84,6 +87,7 @@ npm install
 npm install --prefix client
 npm run dev            # API on :4310 + Vite on http://localhost:5173
 # or: npm run build && npm start   → everything on http://localhost:4310
+npm test               # node:test suite for the server (no network, temp HOME)
 ```
 
 If AI features 401, run `claude login` in a terminal — headless calls use your existing CLI
@@ -103,9 +107,11 @@ with `scripts/install-launcher.sh --uninstall`. The app icon lives at `client/pu
 
 ## Safety & scope
 
-- Filesystem writes are locked to `~/.claude/skills/`, `~/.claude/skills-disabled/`, and the data dir. Skill usage counts and the AI pick's project names are read (never written) from Claude Code transcripts under `~/.claude/projects/`; only counts and folder names are used.
-- No skill file is ever changed without an explicit in-UI confirmation (diff, install-confirm, or type-to-confirm).
-- The API rejects requests whose `Host` isn't localhost and writes whose `Origin` isn't a localhost page, so other websites can't reach it (including via DNS rebinding).
+- Filesystem writes are limited to `~/.claude/skills/`, `~/.claude/skills-disabled/`, `~/.claude/settings.json` (hooks), the managed section of `~/.claude/CLAUDE.md` (rules), and the data dir. Plugin changes go through the `claude` CLI.
+- No file is ever changed without an explicit in-UI confirmation (diff, install-confirm, or type-to-confirm), and every `settings.json` / `CLAUDE.md` write is backed up first and restorable from Health → History.
+- Session transcripts under `~/.claude/projects/` are read, never written. Skill usage and project names use only counts and folder names; the pipeline analyst also sends short snippets (≤220 chars, up to 30) of prompts that look like corrections to your own `claude` CLI, alongside counts.
+- The API rejects requests whose `Host` isn't localhost (blocks DNS rebinding). Writes also need a localhost `Origin` and a per-run token that the page fetches from `/api/session` — another site can't read it, and the custom header forces a CORS preflight the server never approves.
+- AI calls run `claude -p --safe-mode`, so your own hooks, rules and plugins don't fire inside them.
 
 ## Project layout
 
@@ -118,19 +124,23 @@ server/
   claude.js       headless `claude -p` calls (skill generation, plugin AI pick)
   suggester.js    AI Scout (headless claude + web search)
   inventory.js    read-only snapshot of the user-level Claude Code setup
-  transcripts.js  skill usage and recent projects (from session transcripts)
-  config.js       plugin toggles (via claude CLI), hook add/remove with diff + backup
+  transcripts.js  skill usage, recent projects and pipeline evidence (from session transcripts)
+  config.js       plugin toggles (via claude CLI), hook and rule writes with diff + backup, backup history / restore
+  analyst.js      pipeline analyst (evidence → scored report)
+  hooktest.js     dry-run a hook command against a sample event
   checks.js       setup health checks
   files.js        read-only file browsing per setup item
   cost.js         always-on context token cost
-  recommend.js    hook templates, plugin search / AI pick / install
+  recommend.js    hook templates, plugin search / AI pick / install, AI advisor + action validation
   paths.js        ~/.claude and DATA_DIR locations
   usage.js        session token accounting
 client/
-  src/views/      PipelineView, SetupView, MarketplaceView, SkillsManager, SkillsMarketplace
-  src/components/ PipelineDiagram, HookEditor, FileViewer, HealthPanel, ContextCost,
-                  PluginDiscovery, SubTabs, DiffView, ModelSelect
+  src/views/      PipelineView, SetupView, MarketplaceView, HealthView, SkillsManager, SkillsMarketplace
+  src/components/ PipelineDiagram, PipelineAssistant, PipelineAnalyst, HookEditor, InstructionEditor,
+                  HistoryPanel, FileViewer, HealthPanel, ContextCost, PluginDiscovery, SubTabs,
+                  DiffView, ModelSelect
   src/styles.css  Claude Desktop-inspired theme
+test/             node:test suite (config, checks, recommend, hooktest, analyst)
 ```
 
 ## Notes
